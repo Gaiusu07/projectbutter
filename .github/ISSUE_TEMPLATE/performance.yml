@@ -1,0 +1,41 @@
+name: Performance problem
+description: The game got slower, or stutters, with Butter installed.
+labels: ["performance"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Butter version
+      placeholder: "1.0+26.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Graphics backend
+      options:
+        - Vulkan
+        - OpenGL
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is slow?
+      description: FPS, stutters, server ticks, loading time... and where it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Mod list
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log with Diagnostics on
+      description: Turn on Advanced → Diagnostics in Butter's settings, play until the problem happens, leave the world, then upload `logs/latest.log` to https://mclo.gs and paste the link.
+    validations:
+      required: true

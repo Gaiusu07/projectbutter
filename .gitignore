@@ -1,0 +1,31 @@
+# Gradle
+.gradle/
+build/
+
+# Fabric / Loom
+run/
+
+# IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs, profiler recordings and crash dumps (game logs can contain account tokens)
+logs/
+*.log
+*.jfr
+hs_err_*.log
+crash-reports/
+
+# Local working notes
+PENDENTES.md

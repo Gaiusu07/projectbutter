@@ -1,0 +1,44 @@
+{
+	"schemaVersion": 1,
+	"id": "butter",
+	"version": "${version}",
+	"name": "Butter",
+	"description": "Performance mod for Minecraft 26.3 on the Vulkan backend: faster rendering, steadier frame times and lighter server ticks, in vanilla and in large modpacks. Built for Vulkan, so OpenGL may show issues; not meant to be used together with Sodium.",
+	"authors": [
+		{
+			"name": "Gaiusu",
+			"contact": {
+				"discord": "gasusu"
+			}
+		}
+	],
+	"contact": {
+		"homepage": "https://modrinth.com/project/projectbutter",
+		"sources": "https://github.com/Gaiusu07/projectbutter",
+		"issues": "https://github.com/Gaiusu07/projectbutter/issues"
+	},
+	"license": "MIT",
+	"icon": "assets/butter/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.butter.core.ButterClientMod"
+		],
+		"modmenu": [
+			"com.butter.ui.ButterModMenuIntegration"
+		]
+	},
+	"accessWidener": "butter.accesswidener",
+	"mixins": [
+		"butter.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"minecraft": "~${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*"
+	}
+}

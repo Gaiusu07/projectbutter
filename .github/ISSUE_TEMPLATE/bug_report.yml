@@ -1,0 +1,53 @@
+name: Bug report
+description: Something broke, crashed or looks wrong with Butter installed.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check that the problem goes away when Butter is removed, so we know it comes from Butter.
+  - type: input
+    id: version
+    attributes:
+      label: Butter version
+      placeholder: "1.0+26.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Graphics backend
+      options:
+        - Vulkan
+        - OpenGL
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      placeholder: |
+        1. Join a world
+        2. ...
+  - type: textarea
+    id: mods
+    attributes:
+      label: Mod list
+      description: Your other mods, or "vanilla + Fabric API" if none.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or crash report
+      description: Upload `logs/latest.log` (or the crash report) to https://mclo.gs and paste the link here. mclo.gs hides account tokens automatically.
+    validations:
+      required: true
