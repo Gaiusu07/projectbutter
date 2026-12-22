@@ -48,7 +48,7 @@ The **Diagnostics** switch under Advanced is off by default. Turn it on only if 
 
 ## How it was made
 
-Butter was developed **with the help of AI** (Claude) and **tested build by build** in real play. Every version was tested in plain vanilla and in a 300+ modpack, with in-game profiling and before/after measurements guiding each change. Changes that didn't hold up in testing were removed.
+Butter was developed **with the help of AI** (Claude) and **tested build by build** in real play. Every version was tested in plain vanilla and in a 300+ mod pack, with in-game profiling and before/after measurements guiding each change. Changes that didn't hold up in testing were removed.
 
 AI-assisted code can still have bugs. If something breaks, please report it.
 
