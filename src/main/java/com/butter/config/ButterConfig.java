@@ -96,6 +96,7 @@ public class ButterConfig {
 		visibility.belowFeetVisibilityRadius = clampInt(visibility.belowFeetVisibilityRadius, 4, 32);
 		visibility.caveCullingMargin = clampInt(visibility.caveCullingMargin, 0, 32);
 		visibility.leafCullingMode = clampInt(visibility.leafCullingMode, 0, 2);
+		vulkanChunk.meshCacheDiskMb = clampInt(vulkanChunk.meshCacheDiskMb, 64, 8192);
 		quality.hudHeavyElementRefreshHz = clampInt(quality.hudHeavyElementRefreshHz, 10, 120);
 		quality.hudHeavyElementThresholdMicros = clampInt(quality.hudHeavyElementThresholdMicros, 20, 5000);
 		if (quality.hudThrottleExcludedMods == null) {
@@ -380,6 +381,8 @@ public class ButterConfig {
 
 		visibility.directionalFaceCulling = true;
 		visibility.leafCullingMode = safe ? 0 : (aggressive ? 2 : 1);
+		vulkanChunk.meshCache = !safe;
+		vulkanChunk.reuseBlockCopies = !safe;
 		visibility.surfaceCaveCulling = !safe;
 		visibility.caveCullingMargin = aggressive ? 1 : 2;
 		visibility.hiZOcclusionCulling = !safe;
@@ -391,6 +394,8 @@ public class ButterConfig {
 		modpackEntities.optimizedEntityShadows = true;
 		modpackEntities.throttleFailedDisplayEntities = true;
 		modpackEntities.occlusionEntityCulling = !safe;
+		modpackEntities.wallCulling = !safe;
+		modpackEntities.fastParticles = !safe;
 		modpackEntities.offscreenEntityTickSkip = !safe;
 		modpackEntities.offscreenBlockEntityTickSkip = !safe;
 		modpackEntities.occlusionCullingMinDistance = aggressive ? 16 : 24;
@@ -454,6 +459,8 @@ public class ButterConfig {
 		public boolean limitLogSpam = true;
 		/** Clear vanilla's leftover references to the old world after leaving it. */
 		public boolean releaseOldWorld = true;
+		/** The light engine shares unchanged parts of its section map between copies (decided when a world loads). */
+		public boolean sharedLightMaps = true;
 		/** During /butter bench, sample allocations with JFR and write per-mod / per-location totals next to the report. */
 		public boolean benchAllocationProfiling = false;
 		/** Measure memory allocations while playing and report them when leaving the world. */
@@ -475,6 +482,7 @@ public class ButterConfig {
 			copy.autoRollbackOnRegression = this.autoRollbackOnRegression;
 			copy.limitLogSpam = this.limitLogSpam;
 			copy.releaseOldWorld = this.releaseOldWorld;
+			copy.sharedLightMaps = this.sharedLightMaps;
 			copy.benchAllocationProfiling = this.benchAllocationProfiling;
 			copy.worldAllocationReport = this.worldAllocationReport;
 			copy.diagnostics = this.diagnostics;
@@ -501,6 +509,10 @@ public class ButterConfig {
 		public boolean asyncTranslucencySort = true;
 		/** Copy an unchanged region's terrain draw commands from the previous frame instead of building them again. */
 		public boolean regionCommandCache = true;
+		/** Helper threads build the terrain draw list along with the render thread. */
+		public boolean threadedDrawList = true;
+		/** New regions start at a size learned from regions at the same height, and grow slower past the typical size. */
+		public boolean learnedRegionSizes = true;
 		public double translucencySortThreshold = 0.5;
 		public int maxChunkBuildsPerFrame = 4;
 		public int maxChunkUploadsPerFrame = 4;
@@ -509,6 +521,13 @@ public class ButterConfig {
 		/** Mesh sections at least lodStartChunks away as 2x1x2 cells, without plants (distant detail level). */
 		public boolean distantChunkLod = true;
 		public int lodStartChunks = 24;
+		/** Keep finished section meshes in memory and reuse them when nothing they were built from changed. */
+		public boolean meshCache = true;
+		/** Builds share one copy of a section's blocks until a block changes; visibility searches reuse their sets. */
+		public boolean reuseBlockCopies = true;
+		/** Also keep them on disk, in butter-mesh-cache, for the next time the world is joined. */
+		public boolean meshCacheDisk = true;
+		public int meshCacheDiskMb = 512;
 
 		public VulkanChunkSettings copy() {
 			VulkanChunkSettings copy = new VulkanChunkSettings();
@@ -526,6 +545,8 @@ public class ButterConfig {
 			copy.frapiButterLighting = this.frapiButterLighting;
 			copy.asyncTranslucencySort = this.asyncTranslucencySort;
 			copy.regionCommandCache = this.regionCommandCache;
+			copy.threadedDrawList = this.threadedDrawList;
+			copy.learnedRegionSizes = this.learnedRegionSizes;
 			copy.translucencySortThreshold = this.translucencySortThreshold;
 			copy.maxChunkBuildsPerFrame = this.maxChunkBuildsPerFrame;
 			copy.maxChunkUploadsPerFrame = this.maxChunkUploadsPerFrame;
@@ -533,6 +554,10 @@ public class ButterConfig {
 			copy.deferDistantChunkMeshing = this.deferDistantChunkMeshing;
 			copy.distantChunkLod = this.distantChunkLod;
 			copy.lodStartChunks = this.lodStartChunks;
+			copy.meshCache = this.meshCache;
+			copy.reuseBlockCopies = this.reuseBlockCopies;
+			copy.meshCacheDisk = this.meshCacheDisk;
+			copy.meshCacheDiskMb = this.meshCacheDiskMb;
 			return copy;
 		}
 	}
@@ -547,10 +572,16 @@ public class ButterConfig {
 		/** Outdoors, hide sections buried below the surface of their neighbourhood (caves, ores, tunnels). */
 		public boolean surfaceCaveCulling = true;
 		public int caveCullingMargin = 2;
+		/** Build nearby sections that are out of view (caves) while nothing visible needs building. */
+		public boolean prebuildHiddenSections = true;
 		/** Skip groups of terrain faces that point away from the camera (Sodium-style). */
 		public boolean directionalFaceCulling = true;
 		/** Skip terrain sections hidden behind terrain, using the previous frames' depth (Hi-Z). */
 		public boolean hiZOcclusionCulling = true;
+		/** Test sections on the GPU against the depth of the frame being drawn, in two passes; else on the CPU. */
+		public boolean gpuOcclusionCulling = true;
+		/** Hi-Z trades render thread time for GPU time: run it only while the GPU limits the frame rate. */
+		public boolean hiZOnlyWhenGpuLimited = true;
 		/** Skip sections the environmental fog fully covers when nothing behind them differs from the fog color. */
 		public boolean fogSectionCulling = true;
 		/** Do not draw faces between two adjacent leaf blocks (fancy leaves keep their cutout look). */
@@ -574,8 +605,11 @@ public class ButterConfig {
 			copy.belowFeetVisibilityRadius = this.belowFeetVisibilityRadius;
 			copy.surfaceCaveCulling = this.surfaceCaveCulling;
 			copy.caveCullingMargin = this.caveCullingMargin;
+			copy.prebuildHiddenSections = this.prebuildHiddenSections;
 			copy.directionalFaceCulling = this.directionalFaceCulling;
 			copy.hiZOcclusionCulling = this.hiZOcclusionCulling;
+			copy.gpuOcclusionCulling = this.gpuOcclusionCulling;
+			copy.hiZOnlyWhenGpuLimited = this.hiZOnlyWhenGpuLimited;
 			copy.fogSectionCulling = this.fogSectionCulling;
 			copy.leafCullingMode = this.leafCullingMode;
 			copy.shadowPassFaceCulling = this.shadowPassFaceCulling;
@@ -612,6 +646,10 @@ public class ButterConfig {
 		public boolean skipInvisibleEntityUpdates = true;
 		/** Skip the client tick and rendering of distant entities hidden behind terrain (occlusion graph). */
 		public boolean occlusionEntityCulling = true;
+		/** Do not draw entities and block entities with solid blocks between them and the camera. */
+		public boolean wallCulling = true;
+		/** Particles: light kept while it holds, no collision search in open air, drawn as one record each. */
+		public boolean fastParticles = true;
 		public int occlusionCullingMinDistance = 24;
 		/** Distant entities outside the camera view skip their client tick (commonTick still runs). */
 		public boolean offscreenEntityTickSkip = true;
@@ -641,6 +679,8 @@ public class ButterConfig {
 			copy.entityCullDistance = this.entityCullDistance;
 			copy.skipInvisibleEntityUpdates = this.skipInvisibleEntityUpdates;
 			copy.occlusionEntityCulling = this.occlusionEntityCulling;
+			copy.wallCulling = this.wallCulling;
+			copy.fastParticles = this.fastParticles;
 			copy.occlusionCullingMinDistance = this.occlusionCullingMinDistance;
 			copy.offscreenEntityTickSkip = this.offscreenEntityTickSkip;
 			copy.offscreenBlockEntityTickSkip = this.offscreenBlockEntityTickSkip;
@@ -661,6 +701,8 @@ public class ButterConfig {
 		public boolean vulkanPipelineDiskCache = true;
 		/** With VSync on, use FIFO_RELAXED when the driver offers it. */
 		public boolean adaptiveVsync = true;
+		/** Start each frame just in time for the GPU, and with VSync on hold frames under the refresh rate. */
+		public boolean lowLatency = false;
 		/** Short sounds out of hearing range, or duplicated while the channel pool is busy, take no channel. */
 		public boolean soundChannelGuard = true;
 		/** Copy the client's light maps for mesh builders at most once per tick. */
@@ -686,6 +728,7 @@ public class ButterConfig {
 			copy.pipelineWarmup = this.pipelineWarmup;
 			copy.vulkanPipelineDiskCache = this.vulkanPipelineDiskCache;
 			copy.adaptiveVsync = this.adaptiveVsync;
+			copy.lowLatency = this.lowLatency;
 			copy.soundChannelGuard = this.soundChannelGuard;
 			copy.clientLightCopyThrottle = this.clientLightCopyThrottle;
 			copy.clientLightUpdateBudget = this.clientLightUpdateBudget;

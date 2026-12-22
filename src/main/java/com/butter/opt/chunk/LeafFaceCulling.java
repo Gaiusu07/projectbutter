@@ -78,7 +78,7 @@ public final class LeafFaceCulling {
 			if (mc != null) {
 				mc.execute(() -> {
 					if (mc.levelExtractor != null && mc.level != null) {
-						mc.levelExtractor.allChanged();
+						com.butter.opt.chunk.cache.SectionMeshCache.rebuildAll(mc);
 					}
 				});
 			}

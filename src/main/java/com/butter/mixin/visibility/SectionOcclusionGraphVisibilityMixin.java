@@ -58,8 +58,9 @@ public class SectionOcclusionGraphVisibilityMixin {
 				visibleSections,
 				nearbyVisibleSections
 			);
-			com.butter.opt.chunk.lod.SectionLod.getInstance().afterVisibleSections(visibleSections);
+			com.butter.opt.chunk.lod.SectionLod.getInstance().afterVisibleSections();
 		} finally {
+			com.butter.opt.visibility.BlockEntitySections.onVisibleSectionsChanged();
 			metrics.phaseEnd(com.butter.metrics.FramePhase.EXTRACT_BUTTER_FILTER, start);
 		}
 	}

@@ -74,6 +74,9 @@ public abstract class SectionTaskDynamicQueueMixin {
 	private double butter$sortZ;
 	@Unique
 	private double[] butter$keys = new double[0];
+	/** Reused for each sort (cleared after it, so it holds no task). */
+	@Unique
+	private Object[] butter$items = new Object[0];
 
 	@Inject(method = "add", at = @At("HEAD"))
 	private void butter$countAdd(SectionRenderDispatcher.RenderSection.SectionTask task, CallbackInfo ci) {
@@ -197,7 +200,13 @@ public abstract class SectionTaskDynamicQueueMixin {
 				this.butter$keys = new double[Math.max(n, this.butter$keys.length * 2)];
 			}
 			double[] keys = this.butter$keys;
-			Object[] items = tasks.toArray();
+			if (this.butter$items.length < n) {
+				this.butter$items = new Object[Math.max(n, this.butter$items.length * 2)];
+			}
+			Object[] items = this.butter$items;
+			for (int i = 0; i < n; i++) {
+				items[i] = tasks.get(i);
+			}
 			ViewDrivenVisibilityEngine engine = ViewDrivenVisibilityEngine.getInstance();
 			for (int i = 0; i < n; i++) {
 				BlockPos origin = ((SectionRenderDispatcher.RenderSection.SectionTask) items[i]).getRenderOrigin();
@@ -216,6 +225,7 @@ public abstract class SectionTaskDynamicQueueMixin {
 				@SuppressWarnings("unchecked")
 				SectionRenderDispatcher.RenderSection.SectionTask task = (SectionRenderDispatcher.RenderSection.SectionTask) items[i];
 				tasks.set(i, task);
+				items[i] = null;
 			}
 			this.butter$sorted = true;
 			this.butter$addsSinceSort = 0;

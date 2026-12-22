@@ -68,9 +68,6 @@ public final class SharedQuadIndexBuffer {
 
 		CommandEncoder activeEncoder = encoder != null ? encoder : device.createCommandEncoder();
 		activeEncoder.writeToBuffer(nextBuffer.slice(0L, byteSize), staging);
-		if (encoder == null) {
-			activeEncoder.submit();
-		}
 
 		if (gpuBuffer != null && !gpuBuffer.isClosed()) {
 			RegionBufferPool.getInstance().deferBufferClose(gpuBuffer);

@@ -29,6 +29,18 @@ public final class ClientLightBudget {
 	private ClientLightBudget() {
 	}
 
+	/** When a block last changed on the client ({@link System#nanoTime}); render thread. */
+	private static long blockChangeNanos = Long.MIN_VALUE;
+
+	/** A block changed: its light, and the meshes that show it, should not wait. */
+	public static void onBlockChanged() {
+		blockChangeNanos = System.nanoTime();
+	}
+
+	public static long lastBlockChangeNanos() {
+		return blockChangeNanos;
+	}
+
 	public static boolean isEnabled() {
 		var config = ButterConfigManager.get();
 		return config.general.modEnabled && config.pacing.clientLightUpdateBudget;

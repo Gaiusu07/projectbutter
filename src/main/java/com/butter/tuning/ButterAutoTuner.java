@@ -294,6 +294,8 @@ public final class ButterAutoTuner {
 		List<Candidate> list = new ArrayList<>();
 		list.add(new Candidate("occlusion_entity_culling", c -> c.modpackEntities.occlusionEntityCulling ? null
 			: patch("modpackEntities", "occlusionEntityCulling", true)));
+		list.add(new Candidate("wall_culling", c -> c.modpackEntities.wallCulling ? null
+			: patch("modpackEntities", "wallCulling", true)));
 		list.add(new Candidate("entity_tick_throttling", c -> c.modpackEntities.entityTickThrottling ? null
 			: patch("modpackEntities", "entityTickThrottling", true)));
 		list.add(new Candidate("surface_cave_culling", c -> c.visibility.surfaceCaveCulling ? null

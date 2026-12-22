@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "butter-test",
+	"version": "1.0.0",
+	"name": "Butter tests",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			"com.butter.test.GarbageTest"
+		]
+	},
+	"depends": {
+		"butter": "*"
+	}
+}

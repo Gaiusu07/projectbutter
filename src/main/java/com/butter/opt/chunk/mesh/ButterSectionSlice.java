@@ -1,5 +1,6 @@
 package com.butter.opt.chunk.mesh;
 
+import com.butter.opt.chunk.cache.SliceReads;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.core.BlockPos;
@@ -9,6 +10,7 @@ import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.CardinalLighting;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -17,8 +19,10 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -83,6 +87,28 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 	private boolean hasNonAirInterior = false;
 	private boolean populated = false;
 
+	/** Blocks up to two away from the section may be read; further than that is not tracked. */
+	private static final int OUTER_SIZE = 20;
+	private static final int LIGHT_WORDS = (BOX_VOLUME + 63) / 64;
+	private static final int OUTER_WORDS = (OUTER_SIZE * OUTER_SIZE * OUTER_SIZE + 63) / 64;
+	private static final int TINT_WORDS = (BOX_PLANE + 63) / 64;
+	/** Largest output of {@link #writeReads}. */
+	public static final int MAX_READS_BYTES = (LIGHT_WORDS + OUTER_WORDS) * 8 + 1 + FAST_RESOLVER_SLOTS * (1 + TINT_WORDS * 8 + BOX_PLANE);
+
+	private final long[] lightBits = new long[LIGHT_WORDS];
+	private final long[] outerBits = new long[OUTER_WORDS];
+	/** Height, from the bottom of the box, each colour in the tint tables was taken at. */
+	private final byte[][] fastTintY = new byte[FAST_RESOLVER_SLOTS][BOX_PLANE];
+	private final BlockPos.MutableBlockPos tintPos = new BlockPos.MutableBlockPos();
+	/** Something was read that {@link #writeReads} cannot describe. */
+	private boolean foreignReads = false;
+	private boolean hasBlockEntities = false;
+	private long blockHash1;
+	private long blockHash2;
+	private long lightHash;
+	private long outerHash;
+	private long tintHash;
+
 	public void populate(SectionPos sectionPos, RenderSectionRegion region) {
 		this.sourceRegion = region;
 		this.sectionOriginX = SectionPos.sectionToBlockCoord(sectionPos.getX());
@@ -109,6 +135,9 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (!this.overflowTintTables.isEmpty()) {
 			this.overflowTintTables.clear();
 		}
+
+		Arrays.fill(this.outerBits, 0L);
+		this.foreignReads = false;
 
 		if (region == null) {
 			this.skyLayer = null;
@@ -281,6 +310,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (idx >= 0) {
 			return blockStates[idx];
 		}
+		noteOuterRead(pos);
 		return sourceRegion != null ? sourceRegion.getBlockState(pos) : airDefault;
 	}
 
@@ -293,6 +323,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (idx >= 0) {
 			return fluidStates[idx];
 		}
+		noteOuterRead(pos);
 		return sourceRegion != null ? sourceRegion.getFluidState(pos) : emptyFluidDefault;
 	}
 
@@ -310,6 +341,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (idx >= 0) {
 			return layer == LightLayer.SKY ? getSkyLightAtIndex(idx) : getBlockLightAtIndex(idx);
 		}
+		foreignReads = true;
 		return BlockAndTintGetter.super.getBrightness(layer, pos);
 	}
 
@@ -321,6 +353,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		int lx = pos.getX() - minBoxX;
 		int lz = pos.getZ() - minBoxZ;
 		if (lx < 0 || lx >= BOX_SIZE || lz < 0 || lz >= BOX_SIZE) {
+			foreignReads = true;
 			return sourceRegion != null ? sourceRegion.getBlockTint(pos, resolver) : -1;
 		}
 		int colIdx = lx * BOX_SIZE + lz;
@@ -329,9 +362,15 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (cached != TINT_UNSET) {
 			return cached;
 		}
-		int computed = sourceRegion != null ? sourceRegion.getBlockTint(pos, resolver) : -1;
+		int computed = -1;
+		if ((Object) sourceRegion instanceof SliceReads reads) {
+			computed = reads.butter$levelTint(pos, resolver);
+		} else if (sourceRegion != null) {
+			computed = sourceRegion.getBlockTint(pos, resolver);
+		}
 		if (computed != TINT_UNSET) {
 			table[colIdx] = computed;
+			noteTintRead(table, colIdx, pos.getY() - minBoxY);
 		}
 		return computed;
 	}
@@ -353,6 +392,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 			fastResolvers[slot] = resolver;
 			return table;
 		}
+		foreignReads = true;
 		int[] overflow = overflowTintTables.get(resolver);
 		if (overflow == null) {
 			overflow = new int[BOX_PLANE];
@@ -364,12 +404,241 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 
 	@Override
 	public LevelLightEngine getLightEngine() {
+		foreignReads = true;
 		return sourceRegion != null ? sourceRegion.getLightEngine() : null;
 	}
 
 	@Override
 	public BlockEntity getBlockEntity(BlockPos pos) {
+		foreignReads = true; // whatever its data does to the mesh is not tracked
+		return blockEntityAt(pos);
+	}
+
+	/** For listing the section's block entities, not for deciding how a block looks. */
+	public BlockEntity blockEntityAt(BlockPos pos) {
 		return (sourceRegion != null && pos != null) ? sourceRegion.getBlockEntity(pos) : null;
+	}
+
+	// ---- what a mesh was built from (see SectionMeshCache) --------------------------------------
+
+	/** Hashes every block of the section and its border. */
+	public void hashBlocks() {
+		long h1 = 0x243F6A8885A308D3L;
+		long h2 = 0x13198A2E03707344L;
+		BlockState last = null;
+		long id = 0L;
+		boolean entities = false;
+		for (int i = 0; i < BOX_VOLUME; i++) {
+			BlockState state = blockStates[i];
+			if (state != last) {
+				last = state;
+				id = Block.getId(state) + 1L;
+				entities |= state.hasBlockEntity();
+			}
+			h1 = (h1 ^ id) * 0x9E3779B97F4A7C15L;
+			h1 ^= h1 >>> 32;
+			h2 = Long.rotateLeft(h2 + id * 0xD6E8FEB86659FD93L, 27) * 0xA0761D6478BD642FL;
+		}
+		blockHash1 = h1;
+		blockHash2 = h2;
+		hasBlockEntities = entities;
+	}
+
+	public long blockHash1() {
+		return blockHash1;
+	}
+
+	public long blockHash2() {
+		return blockHash2;
+	}
+
+	/** Whether the section or its border has a block with a block entity. */
+	public boolean hasBlockEntities() {
+		return hasBlockEntities;
+	}
+
+	/** The section's block entities, in the order a build finds them. */
+	public void collectBlockEntities(List<BlockEntity> out) {
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int ly = 0; ly < 16; ly++) {
+			for (int lz = 0; lz < 16; lz++) {
+				int idx = localIndex(0, ly, lz);
+				for (int lx = 0; lx < 16; lx++, idx++) {
+					if (blockStates[idx].hasBlockEntity()) {
+						BlockEntity entity = blockEntityAt(pos.set(sectionOriginX + lx, sectionOriginY + ly, sectionOriginZ + lz));
+						if (entity != null) {
+							out.add(entity);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	/** Forgets which light, colours and outer blocks were read so far. */
+	public void beginReads() {
+		Arrays.fill(skyLight, LIGHT_BYTE_UNSET);
+		Arrays.fill(blockLight, LIGHT_BYTE_UNSET);
+		Arrays.fill(packedLight, LIGHT_UNSET);
+		Arrays.fill(outerBits, 0L);
+		Arrays.fill(fastResolvers, null);
+		fastResolverCount = 0; // a table is cleared when it is taken again
+		overflowTintTables.clear();
+		foreignReads = false;
+	}
+
+	/** True when the mesh may depend on something {@link #writeReads} cannot describe. */
+	public boolean hasForeignReads() {
+		return foreignReads;
+	}
+
+	public void markForeignRead() {
+		foreignReads = true;
+	}
+
+	private void noteOuterRead(BlockPos pos) {
+		int x = pos.getX() - minBoxX + 1;
+		int y = pos.getY() - minBoxY + 1;
+		int z = pos.getZ() - minBoxZ + 1;
+		if ((x | y | z) < 0 || x >= OUTER_SIZE || y >= OUTER_SIZE || z >= OUTER_SIZE) {
+			foreignReads = true;
+			return;
+		}
+		int bit = (y * OUTER_SIZE + z) * OUTER_SIZE + x;
+		outerBits[bit >> 6] |= 1L << bit;
+	}
+
+	private void noteTintRead(int[] table, int column, int y) {
+		for (int i = 0; i < fastResolverCount; i++) {
+			if (fastTintTables[i] == table) {
+				if (y < 0 || y >= BOX_SIZE || SliceReads.resolverId(fastResolvers[i]) < 0) {
+					foreignReads = true;
+				}
+				fastTintY[i][column] = (byte) y;
+				return;
+			}
+		}
+	}
+
+	/** Writes which light, outer blocks and colours were read, and hashes their values. */
+	public void writeReads(ByteBuffer out) {
+		Arrays.fill(lightBits, 0L);
+		for (int i = 0; i < BOX_VOLUME; i++) {
+			if (skyLight[i] != LIGHT_BYTE_UNSET || blockLight[i] != LIGHT_BYTE_UNSET) {
+				lightBits[i >> 6] |= 1L << i;
+			}
+		}
+		for (long word : lightBits) {
+			out.putLong(word);
+		}
+		for (long word : outerBits) {
+			out.putLong(word);
+		}
+		lightHash = hashLight(lightBits);
+		outerHash = hashOuter(outerBits);
+		long tints = 1L;
+		out.put((byte) fastResolverCount);
+		for (int i = 0; i < fastResolverCount; i++) {
+			int id = SliceReads.resolverId(fastResolvers[i]);
+			out.put((byte) id);
+			tints = mix(tints, id);
+			int[] table = fastTintTables[i];
+			for (int w = 0; w < TINT_WORDS; w++) {
+				long word = 0L;
+				for (int c = w << 6, end = Math.min(BOX_PLANE, c + 64); c < end; c++) {
+					if (table[c] != TINT_UNSET) {
+						word |= 1L << c;
+					}
+				}
+				out.putLong(word);
+			}
+			for (int c = 0; c < BOX_PLANE; c++) {
+				if (table[c] != TINT_UNSET) {
+					out.put(fastTintY[i][c]);
+					tints = mix(tints, table[c]);
+				}
+			}
+		}
+		tintHash = tints;
+	}
+
+	public long lightHash() {
+		return lightHash;
+	}
+
+	public long outerHash() {
+		return outerHash;
+	}
+
+	public long tintHash() {
+		return tintHash;
+	}
+
+	/** Reads what {@link #writeReads} wrote and compares the same places in the live world. */
+	public boolean matchesReads(ByteBuffer in, long light, long outer, long tint) {
+		for (int i = 0; i < LIGHT_WORDS; i++) {
+			lightBits[i] = in.getLong();
+		}
+		for (int i = 0; i < OUTER_WORDS; i++) {
+			outerBits[i] = in.getLong();
+		}
+		if (hashOuter(outerBits) != outer || hashLight(lightBits) != light) {
+			return false;
+		}
+		long tints = 1L;
+		long[] columns = new long[TINT_WORDS];
+		for (int n = in.get(); n > 0; n--) {
+			int id = in.get();
+			ColorResolver resolver = SliceReads.resolver(id);
+			if (resolver == null) {
+				return false;
+			}
+			tints = mix(tints, id);
+			for (int w = 0; w < TINT_WORDS; w++) {
+				columns[w] = in.getLong();
+			}
+			for (int w = 0; w < TINT_WORDS; w++) {
+				for (long left = columns[w]; left != 0L; left &= left - 1L) {
+					int c = (w << 6) + Long.numberOfTrailingZeros(left);
+					tintPos.set(minBoxX + c / BOX_SIZE, minBoxY + in.get(), minBoxZ + c % BOX_SIZE);
+					tints = mix(tints, getBlockTint(tintPos, resolver));
+				}
+			}
+		}
+		return tints == tint;
+	}
+
+	private long hashLight(long[] bits) {
+		long h = 1L;
+		for (int w = 0; w < bits.length; w++) {
+			for (long left = bits[w]; left != 0L; left &= left - 1L) {
+				int idx = (w << 6) + Long.numberOfTrailingZeros(left);
+				h = mix(h, ((long) idx << 16) | ((long) getSkyLightAtIndex(idx) << 8) | getBlockLightAtIndex(idx));
+			}
+		}
+		return h;
+	}
+
+	private long hashOuter(long[] bits) {
+		long h = 1L;
+		for (int w = 0; w < bits.length; w++) {
+			for (long left = bits[w]; left != 0L; left &= left - 1L) {
+				int bit = (w << 6) + Long.numberOfTrailingZeros(left);
+				int x = bit % OUTER_SIZE;
+				int z = (bit / OUTER_SIZE) % OUTER_SIZE;
+				int y = bit / (OUTER_SIZE * OUTER_SIZE);
+				probePos.set(minBoxX - 1 + x, minBoxY - 1 + y, minBoxZ - 1 + z);
+				h = mix(h, ((long) bit << 32) | Block.getId(sourceRegion.getBlockState(probePos)));
+			}
+		}
+		return h;
+	}
+
+	private static long mix(long hash, long value) {
+		long h = (hash ^ value) * 0x9E3779B97F4A7C15L;
+		h ^= h >>> 32;
+		h *= 0xD6E8FEB86659FD93L;
+		return h ^ (h >>> 29);
 	}
 
 	@Override

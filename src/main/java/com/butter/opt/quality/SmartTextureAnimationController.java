@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -41,12 +42,27 @@ public final class SmartTextureAnimationController {
 	private final Map<SpriteContents.AnimationState, Identifier> stateToSpriteId =
 		Collections.synchronizedMap(new WeakHashMap<>());
 	private final Object sectionMapLock = new Object();
+	/**
+	 * The client tick a sprite was last seen in. One per sprite for the whole session (sections keep direct
+	 * references), so it is reset, never replaced.
+	 */
+	private static final class SpriteMark {
+		static final long NEVER = -1_000_000L;
+		volatile long tick = NEVER;
+
+		void mark(long now) {
+			if (tick != now) {
+				tick = now;
+			}
+		}
+	}
+
 	/** Animated sprites of one section, and the client tick they were last marked active in (render thread). */
 	private static final class SectionSprites {
-		final Identifier[] sprites;
+		final SpriteMark[] sprites;
 		long markedTick = -1L;
 
-		SectionSprites(Identifier[] sprites) {
+		SectionSprites(SpriteMark[] sprites) {
 			this.sprites = sprites;
 		}
 	}
@@ -55,7 +71,7 @@ public final class SmartTextureAnimationController {
 		new Long2ObjectOpenHashMap<>(512);
 	private volatile boolean hasAnimatedSections = false;
 	private volatile long lastMarkedTick = -1L;
-	private final ConcurrentHashMap<Identifier, Long> activeSpriteTicks =
+	private final ConcurrentHashMap<Identifier, SpriteMark> spriteMarks =
 		new ConcurrentHashMap<>(128);
 	private final ConcurrentHashMap<String, Long> recentlyVisibleNearKeys =
 		new ConcurrentHashMap<>(64);
@@ -115,27 +131,25 @@ public final class SmartTextureAnimationController {
 			}
 			return;
 		}
+		long tick = clientTicks.get();
+		SpriteMark[] marks = new SpriteMark[sprites.length];
+		int count = 0;
+		for (Identifier id : sprites) {
+			if (id != null) {
+				SpriteMark mark = spriteMarks.computeIfAbsent(id, ignored -> new SpriteMark());
+				mark.mark(tick);
+				marks[count++] = mark;
+			}
+		}
+		if (count != marks.length) {
+			marks = Arrays.copyOf(marks, count);
+		}
 		synchronized (sectionMapLock) {
 			if (animatedSpritesBySection.size() >= MAX_TRACKED_SECTIONS) {
 				animatedSpritesBySection.clear();
 			}
-			animatedSpritesBySection.put(sectionNode, new SectionSprites(sprites));
+			animatedSpritesBySection.put(sectionNode, new SectionSprites(marks));
 			hasAnimatedSections = true;
-		}
-		long tick = clientTicks.get();
-		for (int i = 0; i < sprites.length; i++) {
-			Identifier id = sprites[i];
-			if (id != null) {
-				markActive(id, tick);
-			}
-		}
-	}
-
-	/** Every visible section marks its sprites each frame: write (and box a Long) only when the tick changed. */
-	private void markActive(Identifier id, long tick) {
-		Long current = activeSpriteTicks.get(id);
-		if (current == null || current.longValue() != tick) {
-			activeSpriteTicks.put(id, tick);
 		}
 	}
 
@@ -168,10 +182,8 @@ public final class SmartTextureAnimationController {
 			return true;
 		}
 		sprites.markedTick = tick;
-		for (Identifier id : sprites.sprites) {
-			if (id != null) {
-				markActive(id, tick);
-			}
+		for (SpriteMark mark : sprites.sprites) {
+			mark.mark(tick);
 		}
 		return true;
 	}
@@ -193,12 +205,8 @@ public final class SmartTextureAnimationController {
 			return true;
 		}
 		entry.markedTick = tick;
-		Identifier[] sprites = entry.sprites;
-		for (int i = 0; i < sprites.length; i++) {
-			Identifier id = sprites[i];
-			if (id != null) {
-				markActive(id, tick);
-			}
+		for (SpriteMark mark : entry.sprites) {
+			mark.mark(tick);
 		}
 		return true;
 	}
@@ -233,12 +241,8 @@ public final class SmartTextureAnimationController {
 					continue;
 				}
 				entry.markedTick = tick;
-				Identifier[] sprites = entry.sprites;
-				for (int s = 0; s < sprites.length; s++) {
-					Identifier id = sprites[s];
-					if (id != null) {
-						markActive(id, tick);
-					}
+				for (SpriteMark mark : entry.sprites) {
+					mark.mark(tick);
 				}
 			}
 		}
@@ -278,7 +282,6 @@ public final class SmartTextureAnimationController {
 
 			if ((tick & 0x3FL) == 0L) {
 				long expireBefore = tick - VISIBLE_TTL_TICKS;
-				activeSpriteTicks.entrySet().removeIf(e -> e.getValue() < expireBefore);
 				recentlyVisibleNearKeys.entrySet().removeIf(e -> e.getValue() < expireBefore);
 			}
 		} catch (Throwable t) {
@@ -303,8 +306,8 @@ public final class SmartTextureAnimationController {
 			if (tick <= 40L) {
 				return true;
 			}
-			Long visibleAt = activeSpriteTicks.get(spriteId);
-			if (visibleAt != null && (tick - visibleAt) <= VISIBLE_TTL_TICKS) {
+			SpriteMark mark = spriteMarks.get(spriteId);
+			if (mark != null && (tick - mark.tick) <= VISIBLE_TTL_TICKS) {
 				return true;
 			}
 			if (isSpriteRecentlyNear(spriteId, tick)) {
@@ -336,7 +339,7 @@ public final class SmartTextureAnimationController {
 
 	public void clearSpriteBindings() {
 		stateToSpriteId.clear();
-		activeSpriteTicks.clear();
+		spriteMarks.values().forEach(mark -> mark.tick = SpriteMark.NEVER);
 		synchronized (sectionMapLock) {
 			animatedSpritesBySection.clear();
 			hasAnimatedSections = false;
@@ -346,7 +349,7 @@ public final class SmartTextureAnimationController {
 	}
 
 	public void reset() {
-		activeSpriteTicks.clear();
+		spriteMarks.values().forEach(mark -> mark.tick = SpriteMark.NEVER);
 		synchronized (sectionMapLock) {
 			animatedSpritesBySection.clear();
 			hasAnimatedSections = false;

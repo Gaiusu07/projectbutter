@@ -52,6 +52,7 @@ public final class ButterBenchmark {
 	private final com.butter.opt.translucency.AsyncTranslucencySorter.Stats startTranslucency = com.butter.opt.translucency.AsyncTranslucencySorter.getInstance().stats();
 	private final com.butter.opt.chunk.mesh.FrapiFastLane.Snapshot startFrapi = com.butter.opt.chunk.mesh.FrapiFastLane.snapshot();
 	private final long[] startCompact = com.butter.opt.chunk.vertex.CompactTerrainCodec.counters();
+	private final long[] startGpuCull = com.butter.opt.visibility.gpu.GpuOcclusionCuller.getInstance().counters();
 	private final long[] startHiZ = com.butter.opt.visibility.occlusion.HiZOcclusion.getInstance().counters();
 	private final long[] startDirect = com.butter.opt.render.direct.DirectVertexWriter.counters();
 	private final long[] startShadows = com.butter.opt.render.shadow.EntityShadows.counters();
@@ -337,6 +338,7 @@ public final class ButterBenchmark {
 				+ TerrainGpuStats.getInstance().snapshot().minus(startGpu).toText(terrainVertexBytes(), frameTimesNanos.size())
 				+ com.butter.opt.chunk.mesh.FrapiFastLane.statsText(com.butter.opt.chunk.mesh.FrapiFastLane.snapshot().minus(startFrapi))
 				+ com.butter.opt.chunk.vertex.CompactTerrainCodec.statsText(startCompact)
+				+ com.butter.opt.visibility.gpu.GpuOcclusionCuller.getInstance().statsText(startGpuCull, frameTimesNanos.size())
 				+ com.butter.opt.visibility.occlusion.HiZOcclusion.getInstance().statsText(startHiZ, frameTimesNanos.size())
 				+ com.butter.opt.render.direct.DirectVertexWriter.statsText(startDirect, frameTimesNanos.size())
 				+ com.butter.opt.render.item.ItemSideStrips.statsText()

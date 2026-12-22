@@ -81,6 +81,7 @@ public final class BlockEntityCuller {
 
 	public void clearFrustum() {
 		this.lastMainFrustum = null;
+		WallCuller.getInstance().reset();
 		this.excludedTypeCache.clear();
 		this.cullBoxCache.clear();
 		this.cachedFrameNumber = -1L;
@@ -265,6 +266,11 @@ public final class BlockEntityCuller {
 		ButterDiagnostics.getInstance().recordCulledBlockEntity();
 		ModCostTracker.getInstance().increment(type, ModCostTracker.BE_CULLED);
 		return true;
+	}
+
+	/** The user asked for block entities of this mod to be left alone. */
+	boolean isExcluded(BlockEntityType<?> type) {
+		return isNamespaceExcluded(type, ButterConfigManager.get().modpackEntities.excludedBlockEntityNamespaces);
 	}
 
 	private boolean isNamespaceExcluded(BlockEntityType<?> type, List<String> excludedNamespaces) {

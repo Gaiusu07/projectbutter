@@ -11,6 +11,7 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuDevice;
+import net.minecraft.core.SectionPos;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -36,7 +37,11 @@ public final class RegionBufferPool {
 	private static final int RING_INITIAL_INFO_BYTES = 64 * 1024;
 	private static final int RING_INITIAL_CMD_BYTES = 128 * 1024;
 
+	/** A region counts as settled after this many looks, one a second, with no allocation or free. */
+	private static final int SETTLED_LOOKS = 5;
+	private long lastSizeLookNanos;
 	private static final RegionBufferPool INSTANCE = new RegionBufferPool();
+	private final RegionSizeLearner sizeLearner = new RegionSizeLearner();
 
 	private final List<RenderRegion> trackedRegions = new ArrayList<>(128);
 	private final List<DeferredCloseEntry> deferredCloses = new ArrayList<>(32);
@@ -46,6 +51,8 @@ public final class RegionBufferPool {
 	private final int[] infoRingCapacities = new int[RING_SLOTS];
 	private final GpuBuffer[] cmdRingBuffers = new GpuBuffer[RING_SLOTS];
 	private final int[] cmdRingCapacities = new int[RING_SLOTS];
+	private final GpuBuffer[] sectionRingBuffers = new GpuBuffer[RING_SLOTS];
+	private final int[] sectionRingCapacities = new int[RING_SLOTS];
 	private final AtomicBoolean fallbackTripped = new AtomicBoolean(false);
 
 	private long currentFrameNumber = 0L;
@@ -70,14 +77,57 @@ public final class RegionBufferPool {
 	}
 
 	public VulkanBufferArena createVertexArena(long regionKey, int vertexStrideBytes) {
+		boolean learn = learnedSizes();
+		int regionY = SectionPos.y(regionKey);
 		VulkanBufferArena arena = new VulkanBufferArena(
 			"Butter RegionVertex #" + regionKey,
 			GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC,
 			Math.max(4, vertexStrideBytes),
-			REGION_VERTEX_INITIAL_BYTES,
+			learn ? sizeLearner.startBytes(regionY, REGION_VERTEX_INITIAL_BYTES) : REGION_VERTEX_INITIAL_BYTES,
 			REGION_VERTEX_MAX_BYTES
 		);
+		if (learn) {
+			arena.setSlowGrowFromBytes(sizeLearner.typicalBytes(regionY));
+		}
 		return arena;
+	}
+
+	private static boolean learnedSizes() {
+		return ButterConfigManager.get().vulkanChunk.learnedRegionSizes;
+	}
+
+	/**
+	 * Reports a region's vertex use to the size learner once it settled: no allocation or free for
+	 * {@link #SETTLED_LOOKS} seconds, or when the region goes away. Regions at the edge of the view settle part-filled, which only makes
+	 * the learned start smaller.
+	 */
+	private void sampleRegionSizes() {
+		synchronized (trackedRegions) {
+			for (int i = 0, n = trackedRegions.size(); i < n; i++) {
+				RenderRegion region = trackedRegions.get(i);
+				VulkanBufferArena arena = region.getVertexArena();
+				if (arena == null || arena.sampled) {
+					continue;
+				}
+				int changes = arena.getChangeCount();
+				arena.quietLooks = changes == arena.seenChanges ? arena.quietLooks + 1 : 0;
+				arena.seenChanges = changes;
+				int peak = arena.getPeakUsedBytes();
+				if (peak > 0 && arena.quietLooks >= SETTLED_LOOKS) {
+					sizeLearner.record(region.getRegionY(), peak);
+					arena.sampled = true;
+					arena.markSettled();
+				}
+			}
+		}
+	}
+
+	private void sampleOnRelease(RenderRegion region) {
+		VulkanBufferArena arena = region.getVertexArena();
+		if (arena != null && !arena.sampled && learnedSizes()) {
+			arena.sampled = true;
+			sizeLearner.record(region.getRegionY(), arena.getPeakUsedBytes());
+		}
 	}
 
 	public VulkanBufferArena createCustomIndexArena(long regionKey) {
@@ -105,6 +155,7 @@ public final class RegionBufferPool {
 			synchronized (trackedRegions) {
 				trackedRegions.remove(region);
 			}
+			sampleOnRelease(region);
 			region.releaseGpuArenas(immediateClose);
 		}
 	}
@@ -112,6 +163,13 @@ public final class RegionBufferPool {
 	public void beginFrame(long frameNumber) {
 		this.currentFrameNumber = frameNumber;
 		flushDeferredCloses(frameNumber);
+		long now = System.nanoTime();
+		if (now - lastSizeLookNanos >= 1_000_000_000L) {
+			lastSizeLookNanos = now;
+			if (learnedSizes()) {
+				sampleRegionSizes();
+			}
+		}
 		if ((frameNumber % 120L) == 0L) {
 			long allocated = getAllocatedBytes();
 			if (allocated >= lastLoggedBytes + MEMORY_LOG_STEP_BYTES || allocated + 2 * MEMORY_LOG_STEP_BYTES <= lastLoggedBytes) {
@@ -161,7 +219,8 @@ public final class RegionBufferPool {
 		ByteBuffer infoBytes,
 		int infoLength,
 		ByteBuffer cmdBytes,
-		int cmdLength
+		int cmdLength,
+		ByteBuffer sectionBytes
 	) {
 		if (infoLength <= 0 || cmdLength <= 0) {
 			return null;
@@ -172,16 +231,17 @@ public final class RegionBufferPool {
 		}
 
 		int slot = (int) Math.floorMod(frameNumber, RING_SLOTS);
+		int storage = com.butter.opt.visibility.gpu.GpuOcclusionCuller.getInstance().storageUsage();
 		GpuBuffer infoBuf = ensureRingBuffer(
 			device, infoRingBuffers, infoRingCapacities, slot,
 			Math.max(RING_INITIAL_INFO_BYTES, infoLength),
-			GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
+			GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST | storage,
 			"Butter ChunkSectionInfo Ring #" + slot
 		);
 		GpuBuffer cmdBuf = ensureRingBuffer(
 			device, cmdRingBuffers, cmdRingCapacities, slot,
 			Math.max(RING_INITIAL_CMD_BYTES, cmdLength),
-			GpuBuffer.USAGE_INDIRECT_PARAMETERS | GpuBuffer.USAGE_COPY_DST,
+			GpuBuffer.USAGE_INDIRECT_PARAMETERS | GpuBuffer.USAGE_COPY_DST | storage,
 			"Butter IndirectCmd Ring #" + slot
 		);
 		if (infoBuf == null || cmdBuf == null) {
@@ -194,11 +254,22 @@ public final class RegionBufferPool {
 		CommandEncoder activeEncoder = encoder != null ? encoder : device.createCommandEncoder();
 		com.butter.metrics.TerrainGpuStats.getInstance().frameUploadBytes.addAndGet((long) infoLength + cmdLength);
 		activeEncoder.writeToBuffer(infoSlice, infoBytes);
+		// Never submitted here: every submit waits for the GPU to finish the one two before it, so an extra
+		// one per frame halves how far the render thread can run ahead. The game submits once, at the end.
 		activeEncoder.writeToBuffer(cmdSlice, cmdBytes);
-		if (encoder == null) {
-			activeEncoder.submit();
+		GpuBuffer sectionBuf = null;
+		if (sectionBytes != null) {
+			int sectionLength = sectionBytes.remaining();
+			sectionBuf = ensureRingBuffer(
+				device, sectionRingBuffers, sectionRingCapacities, slot,
+				Math.max(RING_INITIAL_INFO_BYTES, sectionLength),
+				GpuBuffer.USAGE_COPY_DST | storage,
+				"Butter SectionBounds Ring #" + slot
+			);
+			com.butter.metrics.TerrainGpuStats.getInstance().frameUploadBytes.addAndGet(sectionLength);
+			activeEncoder.writeToBuffer(sectionBuf.slice(0L, sectionLength), sectionBytes);
 		}
-		return new FrameUploadSlices(infoSlice, cmdBuf);
+		return new FrameUploadSlices(infoSlice, cmdBuf, sectionBuf);
 	}
 
 	public int runBudgetedDefragment(CommandEncoder encoder, long maxBudgetNanos) {
@@ -250,9 +321,7 @@ public final class RegionBufferPool {
 			return 0;
 		}
 		CommandEncoder encoder = device.createCommandEncoder();
-		int moves = runBudgetedDefragment(encoder, maxBudgetNanos);
-		encoder.submit();
-		return moves;
+		return runBudgetedDefragment(encoder, maxBudgetNanos);
 	}
 
 	public void reset() {
@@ -279,6 +348,14 @@ public final class RegionBufferPool {
 			}
 			cmdRingBuffers[i] = null;
 			cmdRingCapacities[i] = 0;
+			if (sectionRingBuffers[i] != null && !sectionRingBuffers[i].isClosed()) {
+				try {
+					sectionRingBuffers[i].close();
+				} catch (Throwable ignored) {
+				}
+			}
+			sectionRingBuffers[i] = null;
+			sectionRingCapacities[i] = 0;
 		}
 		synchronized (deferredLock) {
 			for (int i = 0; i < deferredCloses.size(); i++) {
@@ -346,7 +423,7 @@ public final class RegionBufferPool {
 		}
 		long rings = 0L;
 		for (int i = 0; i < RING_SLOTS; i++) {
-			rings += (long) infoRingCapacities[i] + cmdRingCapacities[i];
+			rings += (long) infoRingCapacities[i] + cmdRingCapacities[i] + sectionRingCapacities[i];
 		}
 		ButterClientMod.LOGGER.info("[Butter] Terrain VRAM ({}): {} MB allocated, {} MB in use, {} regions, {} MB draw rings, {} buffers waiting to close.",
 			reason, allocated >> 20, used >> 20, regions, rings >> 20, deferred);
@@ -402,7 +479,8 @@ public final class RegionBufferPool {
 		}
 	}
 
-	public record FrameUploadSlices(GpuBufferSlice chunkSectionInfosSlice, GpuBuffer commandBuffer) {
+	/** @param sectionBuffer per-section data for the GPU culler, or null when it is not culling */
+	public record FrameUploadSlices(GpuBufferSlice chunkSectionInfosSlice, GpuBuffer commandBuffer, GpuBuffer sectionBuffer) {
 	}
 
 	private record DeferredCloseEntry(GpuBuffer buffer, long closeAfterFrame) {

@@ -7,6 +7,7 @@ import com.butter.metrics.ButterDiagnostics;
 import com.butter.opt.chunk.BelowFeetSelectiveMesher;
 import com.butter.opt.chunk.ChunkMeshBufferPool;
 import com.butter.opt.chunk.ConnectedFaceOcclusionCuller;
+import com.butter.opt.chunk.cache.SectionMeshCache;
 import com.butter.opt.chunk.PrimitiveCubeAoMesher;
 import com.butter.opt.chunk.vertex.ButterVertexEncoder;
 import com.butter.opt.modpack.ModCompatDetector;
@@ -24,6 +25,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import net.fabricmc.fabric.api.client.render.fluid.v1.FluidRenderingRegistry;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
@@ -51,7 +53,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -122,6 +126,25 @@ public final class ButterTerrainMesher {
 		return null;
 	}
 
+	/**
+	 * Water or lava with the same fluid on all six sides: vanilla looks at every neighbour, finds no face to draw
+	 * and returns. Most fluid blocks of an ocean are like that. Fluids a mod draws itself always go through.
+	 */
+	private static boolean isFluidEnclosed(ButterSectionSlice slice, int idx, FluidState fluidState) {
+		Fluid type = fluidState.getType();
+		if ((type != Fluids.WATER && type != Fluids.FLOWING_WATER && type != Fluids.LAVA && type != Fluids.FLOWING_LAVA)
+			|| FluidRenderingRegistry.getOverride(type) != null) {
+			return false;
+		}
+		for (int stride : ButterSectionSlice.NEIGHBOR_STRIDES) {
+			FluidState neighbor = slice.fluidStates[idx + stride];
+			if (neighbor == null || !neighbor.getType().isSame(type)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public SectionCompiler.Results compileSection(
 		SectionPos sectionPos,
 		RenderSectionRegion region,
@@ -143,7 +166,9 @@ public final class ButterTerrainMesher {
 
 			ButterSectionSlice slice = scratch.slice;
 			slice.populate(sectionPos, region);
+			SectionMeshCache cache = SectionMeshCache.getInstance();
 			if (!slice.hasNonAirInterior()) {
+				cache.skip();
 				long sNode = sectionPos.asLong();
 				results.visibilitySet = DirectionalVisGraph.toVisibilitySet(BitwiseVisibilityMask.ALL_VISIBLE_MASK);
 				AsyncTranslucencySorter.getInstance().registerSectionData(sNode, TranslucentSectionData.none(sNode));
@@ -154,6 +179,16 @@ public final class ButterTerrainMesher {
 			}
 
 			SectionBiomeLightCache.bindSectionSlice(slice);
+
+			int lodLevel = com.butter.opt.chunk.lod.SectionLod.levelForCompile(sectionPos);
+			if (cache.begin(sectionPos, slice, blockModelSet, ambientOcclusion, cutoutLeaves, lodLevel)) {
+				SectionCompiler.Results stored = cache.reuse(slice, pack, vertexSorting);
+				if (stored != null) {
+					ButterDiagnostics.getInstance().recordSectionCompiled();
+					return stored;
+				}
+			}
+			scratch.storable = true;
 
 			long visBitmask = DirectionalVisGraph.computeVisibilityBitmask(slice);
 
@@ -179,7 +214,6 @@ public final class ButterTerrainMesher {
 			boolean sectionUsedFastPath = false;
 			boolean sectionUsedDelegateCustom = false;
 
-			int lodLevel = com.butter.opt.chunk.lod.SectionLod.levelForCompile(sectionPos);
 			if ((Object) results instanceof FacingGroupsHolder lodHolder) {
 				lodHolder.butter$setLodLevel(lodLevel);
 			}
@@ -205,7 +239,7 @@ public final class ButterTerrainMesher {
 						}
 
 						if (state.hasBlockEntity()) {
-							BlockEntity blockEntity = slice.getBlockEntity(pos);
+							BlockEntity blockEntity = slice.blockEntityAt(pos);
 							if (blockEntity != null) {
 								results.blockEntities.add(blockEntity);
 							}
@@ -213,8 +247,11 @@ public final class ButterTerrainMesher {
 
 						FluidState fluidState = slice.fluidStates[rowIdx];
 						if (fluidState != null && !fluidState.isEmpty()) {
+							scratch.noteFluid(fluidState);
 							scratch.recordFluidSprites(fluidModelSet.get(fluidState));
-							scratch.fluidRenderer.tesselate(slice, pos, scratch.fluidOutput, state, fluidState);
+							if (!isFluidEnclosed(slice, rowIdx, fluidState)) {
+								scratch.fluidRenderer.tesselate(slice, pos, scratch.fluidOutput, state, fluidState);
+							}
 						}
 
 						if (belowFeet.shouldSkipBlockBelowFeet(slice, pos, state)) {
@@ -228,6 +265,10 @@ public final class ButterTerrainMesher {
 						BlockStateModel model = blockModelSet.get(state);
 						if (model == null) {
 							continue;
+						}
+						boolean vanillaModel = model.getClass().getName().startsWith("net.minecraft.");
+						if (!vanillaModel) {
+							scratch.storable = false;
 						}
 
 						boolean forceOpaqueSolid = ModelBlockRenderer.forceOpaque(cutoutLeaves, state);
@@ -247,6 +288,7 @@ public final class ButterTerrainMesher {
 						// dynamic geometry) only produce their real output through the FRAPI renderer.
 						FrapiTerrainBridge.Context frapi = scratch.frapi;
 						if (frapi != null && FrapiTerrainBridge.modelEmitsCustomQuads(model)) {
+							scratch.storable = false;
 							scratch.ensureLighterCacheEnabled();
 							if (scratch.emitThroughFrapi(frapi, lx, ly, lz, slice, rowIdx, pos, state, model, seed) > 0L) {
 								sectionUsedDelegateCustom = true;
@@ -260,8 +302,8 @@ public final class ButterTerrainMesher {
 						model.collectParts(scratch.random, scratch.parts);
 						boolean hasValidParts = hasValidPartQuads(scratch.parts);
 						boolean customParts = frapi != null && FrapiTerrainBridge.partsEmitCustomQuads(scratch.parts);
-						boolean vanillaModel = model.getClass().getName().startsWith("net.minecraft.");
 						if (customParts || (!hasValidParts && !vanillaModel)) {
+							scratch.storable = false;
 							scratch.ensureLighterCacheEnabled();
 							long emitted;
 							if (frapi != null) {
@@ -439,6 +481,7 @@ public final class ButterTerrainMesher {
 				scratch.animatedSprites.isEmpty() ? null : scratch.animatedSprites.toArray(new Identifier[0])
 			);
 
+			cache.recordReads(slice, visBitmask, lodLevel, scratch.animatedSprites, scratch.storable && materials == null);
 			endSectionCompile(sectionPos, results);
 			if (scratch.frapi != null) {
 				// Faces only Butter's connected-face rule removed from mod (FRAPI) blocks.
@@ -519,15 +562,18 @@ public final class ButterTerrainMesher {
 					}
 					pos.set(baseX + lx, baseY + ly, baseZ + lz);
 					if (state.hasBlockEntity()) {
-						BlockEntity blockEntity = slice.getBlockEntity(pos);
+						BlockEntity blockEntity = slice.blockEntityAt(pos);
 						if (blockEntity != null) {
 							results.blockEntities.add(blockEntity);
 						}
 					}
 					FluidState fluidState = slice.fluidStates[rowIdx];
 					if (fluidState != null && !fluidState.isEmpty()) {
+						scratch.noteFluid(fluidState);
 						scratch.recordFluidSprites(fluidModelSet.get(fluidState));
-						scratch.fluidRenderer.tesselate(slice, pos, scratch.fluidOutput, state, fluidState);
+						if (!isFluidEnclosed(slice, rowIdx, fluidState)) {
+							scratch.fluidRenderer.tesselate(slice, pos, scratch.fluidOutput, state, fluidState);
+						}
 					}
 					boolean e = state.getRenderShape() == RenderShape.MODEL
 						&& !state.getCollisionShape(slice, pos).isEmpty();
@@ -654,6 +700,9 @@ public final class ButterTerrainMesher {
 		BlockStateModel model = state != null ? blockModelSet.get(state) : null;
 		if (model == null) {
 			return;
+		}
+		if (!model.getClass().getName().startsWith("net.minecraft.")) {
+			scratch.storable = false;
 		}
 		BlockPos.MutableBlockPos pos = scratch.scratchPos;
 		pos.set(baseX + repLx, baseY + ly, baseZ + repLz);
@@ -783,6 +832,9 @@ public final class ButterTerrainMesher {
 			return -1;
 		}
 		BlockTintSource source = sources.get(tintIdx);
+		if (source != null && !source.getClass().getName().startsWith("net.minecraft.")) {
+			slice.markForeignRead();
+		}
 		return source != null ? source.colorInWorld(state, slice, pos) : -1;
 	}
 
@@ -907,6 +959,8 @@ public final class ButterTerrainMesher {
 		private BlockColors lastBlockColors;
 		private boolean lastAoSetting = true;
 		private boolean customQuadForceSolid = false;
+		/** False once something was meshed whose look may depend on more than the section's blocks. */
+		private boolean storable = true;
 		private boolean lighterCacheEnabled = false;
 		private long localCustomQuads = 0L;
 
@@ -958,6 +1012,14 @@ public final class ButterTerrainMesher {
 			}
 		}
 
+		/** A fluid drawn by a mod may look at anything. */
+		private void noteFluid(FluidState fluid) {
+			if (storable && (FluidRenderingRegistry.getOverride(fluid.getType()) != null
+				|| !fluid.getType().getClass().getName().startsWith("net.minecraft."))) {
+				storable = false;
+			}
+		}
+
 		private void recordFluidSprites(FluidModel fluidModel) {
 			if (fluidModel == null) {
 				return;
@@ -1005,6 +1067,7 @@ public final class ButterTerrainMesher {
 			this.animatedSprites.clear();
 			if (this.fluidRenderer == null || this.lastFluidModels != fluidModels) {
 				this.fluidRenderer = new FluidRenderer(fluidModels);
+				((PositionRing.User) this.fluidRenderer).butter$reusePositions();
 				this.lastFluidModels = fluidModels;
 			}
 			if (this.customBlockRenderer == null

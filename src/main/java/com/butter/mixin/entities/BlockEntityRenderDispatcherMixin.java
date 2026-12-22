@@ -3,6 +3,7 @@ package com.butter.mixin.entities;
 import com.butter.core.ButterClientMod;
 import com.butter.learning.WorldPatternLearner;
 import com.butter.opt.entities.BlockEntityCuller;
+import com.butter.opt.entities.WallCuller;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -16,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Applies safe distance and frustum culling to {@link BlockEntityRenderDispatcher#tryExtractRenderState}
+ * Applies safe distance, frustum and wall culling to {@link BlockEntityRenderDispatcher#tryExtractRenderState}
  * while preserving global/unlimited modded renderers and logical ticks.
  */
 @Mixin(value = BlockEntityRenderDispatcher.class, priority = 950)
@@ -40,7 +41,8 @@ public abstract class BlockEntityRenderDispatcherMixin {
 		}
 		try {
 			BlockEntityRenderer<E, S> renderer = this.getRenderer(blockEntity);
-			if (BlockEntityCuller.getInstance().shouldSkipRender(blockEntity, renderer, this.cameraPos)) {
+			if (BlockEntityCuller.getInstance().shouldSkipRender(blockEntity, renderer, this.cameraPos)
+				|| renderer != null && WallCuller.getInstance().isHidden(blockEntity, renderer)) {
 				cir.setReturnValue(null);
 			} else {
 				WorldPatternLearner.getInstance().recordVisibleBlockEntity();

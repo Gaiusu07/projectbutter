@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class VulkanDeviceCloseMixin {
 	@Inject(method = "close", at = @At("HEAD"))
 	private void butter$saveCache(CallbackInfo ci) {
+		com.butter.opt.visibility.gpu.GpuOcclusionCuller.getInstance().onDeviceClose();
 		VulkanPipelineDiskCache.onDeviceClose(((VulkanDevice) (Object) this).vkDevice());
 	}
 }

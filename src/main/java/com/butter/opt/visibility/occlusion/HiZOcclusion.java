@@ -4,6 +4,7 @@ import com.butter.api.vulkan.ButterVulkanApi;
 import com.butter.config.ButterConfig;
 import com.butter.config.ButterConfigManager;
 import com.butter.core.ButterClientMod;
+import com.butter.opt.visibility.gpu.GpuOcclusionCuller;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
@@ -31,8 +32,9 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 
 /**
- * Hierarchical-Z occlusion culling of terrain sections, after Polydium's approach for this API
- * (which has no compute shaders or shader-writable buffers, so the test cannot run on the GPU).
+ * Hierarchical-Z occlusion culling of terrain sections on the CPU, after Polydium's approach for this API
+ * (which has no compute shaders or shader-writable buffers). {@link GpuOcclusionCuller} goes below the API to
+ * test on the GPU and is used instead whenever it can run.
  *
  * <ol>
  *   <li>Mid main pass, right after opaque terrain and before entities, the main pass is closed,
@@ -47,21 +49,36 @@ import java.util.OptionalDouble;
  *   nearest point lies behind the farthest occluder over its whole footprint is not drawn.</li>
  * </ol>
  *
- * Conservative rules: boxes partly off the captured screen, crossing the near plane, or tested
- * after the camera moved more than {@value #MAX_MOVE} blocks since the capture are drawn; boxes
- * are grown by the distance moved. Depth is reversed-Z (near = 1, far = 0), as in this version.
+ * The tests cost render thread time and save GPU time, so by default this only runs while the GPU is
+ * the limit ({@link GpuLimitMonitor}).
+ *
+ * <p>Conservative rules: boxes partly off the captured screen or crossing the near plane are drawn, and
+ * nothing is hidden or captured while the camera changes place (turning is fine). A moved camera sees past
+ * the edges of close occluders, into openings the capture knows nothing about, and with the terrain changing
+ * on screen the captures cost the GPU as much as they save. Depth is reversed-Z (near = 1, far = 0), as in
+ * this version.
  */
 public final class HiZOcclusion {
 	public static final int WIDTH = 320;
 	public static final int HEIGHT = 180;
 	private static final int SLOTS = 3;
-	private static final int STILL_INTERVAL = 4;
+	/** A capture costs the GPU time of its own, so they are spaced out at high frame rates. */
+	private static final long TURNING_INTERVAL_NANOS = 15_000_000L;
+	private static final long STILL_INTERVAL_NANOS = 40_000_000L;
+	/** Data older than both is not used. */
 	private static final int MAX_DATA_AGE_FRAMES = 20;
-	private static final double MAX_MOVE = 2.0;
+	private static final long MAX_DATA_AGE_NANOS = 250_000_000L;
+	/** Distance, in blocks, from which the camera counts as having moved. */
+	private static final double STILL_MOVE = 1.0e-3;
+	private static final double MIN_HIDDEN_SHARE = 0.30;
+	private static final long PAYOFF_NANOS = 1_000_000_000L;
+	private static final long REST_NANOS = 8_000_000_000L;
 	private static final float BASE_INFLATE = 0.25f;
 	private static final float NEAR_W = 0.1f;
 	private static final float DEPTH_MARGIN = 0.002f;
 	private static final int MAX_TEXELS_PER_SIDE = 4;
+	/** Sections around the camera whose changes discard the captured depth. */
+	private static final int REPLACED_RADIUS = 2;
 
 	private static final HiZOcclusion INSTANCE = new HiZOcclusion();
 
@@ -84,13 +101,18 @@ public final class HiZOcclusion {
 	private double frameY;
 	private double frameZ;
 	private boolean frameReady;
+	private boolean cameraStill;
+	private double eyeX;
+	private double eyeY;
+	private double eyeZ;
 	private long frameNumber;
 	private RenderTarget mainTarget;
 	private RenderPass resumedPass;
 
 	// Last capture issued.
 	private final Matrix4f lastCaptureViewProj = new Matrix4f();
-	private long lastCaptureFrame = Long.MIN_VALUE / 2;
+	private long lastCaptureNanos;
+	private boolean captured;
 	private double lastCaptureX;
 	private double lastCaptureY;
 	private double lastCaptureZ;
@@ -102,7 +124,11 @@ public final class HiZOcclusion {
 	private double latestX;
 	private double latestY;
 	private double latestZ;
+	private double latestEyeX;
+	private double latestEyeY;
+	private double latestEyeZ;
 	private long latestFrame;
+	private long latestNanos;
 	private long latestVersion;
 	private boolean hasLatest;
 	private boolean pyramidDirty;
@@ -113,7 +139,6 @@ public final class HiZOcclusion {
 
 	// Test state for the frame being prepared.
 	private boolean testing;
-	private float inflate;
 	private float m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23, m30, m31, m32, m33;
 
 	// Stats (render thread).
@@ -124,6 +149,18 @@ public final class HiZOcclusion {
 	private long tested;
 	private long hidden;
 	private long testNanos;
+
+	// Written by any thread that swaps a mesh.
+	private volatile boolean terrainReplaced;
+	private volatile int cameraSectionX;
+	private volatile int cameraSectionY;
+	private volatile int cameraSectionZ;
+	private int discardFrames;
+
+	private boolean resting;
+	private long payoffSince;
+	private long payoffTested;
+	private long payoffHidden;
 
 	private HiZOcclusion() {
 		int levels = 1;
@@ -145,7 +182,13 @@ public final class HiZOcclusion {
 		ButterConfigManager.addListener(ignored -> tripped = false);
 	}
 
+	/** On, supported and, in automatic mode, while the GPU is what limits the frame rate. */
 	public boolean isEnabled() {
+		return isAvailable() && (!ButterConfigManager.get().visibility.hiZOnlyWhenGpuLimited
+			|| (GpuLimitMonitor.getInstance().isGpuLimited() && !resting));
+	}
+
+	private boolean isAvailable() {
 		if (tripped) {
 			return false;
 		}
@@ -153,7 +196,7 @@ public final class HiZOcclusion {
 		if (!config.general.modEnabled || !config.visibility.hiZOcclusionCulling) {
 			return false;
 		}
-		if (ButterVulkanApi.isShaderBackendActive()) {
+		if (ButterVulkanApi.isShaderBackendActive() || GpuOcclusionCuller.getInstance().replacesCpuPath()) {
 			return false;
 		}
 		if (vulkanBackend == null) {
@@ -177,9 +220,50 @@ public final class HiZOcclusion {
 		projectionSet = true;
 	}
 
+	/** This frame's view-projection, for camera-relative positions; false before the projection is known. */
+	public boolean viewProjection(Matrix4fc modelView, Matrix4f out) {
+		if (!projectionSet) {
+			return false;
+		}
+		projection.mul(modelView, out);
+		return true;
+	}
+
+	/**
+	 * Automatic mode: when a second of tests hides few sections (open plains, fast flight), the captures cost
+	 * the GPU more than they save; stop, and look again some seconds later.
+	 */
+	private void updateRest() {
+		long now = System.nanoTime();
+		if (resting) {
+			if (now - payoffSince >= REST_NANOS) {
+				resting = false;
+				startPayoffWindow(now);
+			}
+			return;
+		}
+		if (now - payoffSince < PAYOFF_NANOS) {
+			return;
+		}
+		long testedNow = tested - payoffTested;
+		resting = testedNow > 0L && hidden - payoffHidden < testedNow * MIN_HIDDEN_SHARE;
+		startPayoffWindow(now);
+	}
+
+	private void startPayoffWindow(long now) {
+		payoffSince = now;
+		payoffTested = tested;
+		payoffHidden = hidden;
+	}
+
 	/** Called by the region path before it builds this frame's commands. */
 	public void beginFrame(Matrix4fc modelView, double camX, double camY, double camZ) {
 		frameNumber++;
+		updateRest();
+		cameraSectionX = (int) Math.floor(camX) >> 4;
+		cameraSectionY = (int) Math.floor(camY) >> 4;
+		cameraSectionZ = (int) Math.floor(camZ) >> 4;
+		discardIfTerrainReplaced();
 		frameReady = false;
 		if (!projectionSet || modelView == null || !isEnabled()) {
 			return;
@@ -188,7 +272,33 @@ public final class HiZOcclusion {
 		frameX = camX;
 		frameY = camY;
 		frameZ = camZ;
+		double lastEyeX = eyeX;
+		double lastEyeY = eyeY;
+		double lastEyeZ = eyeZ;
+		locateEye(frameViewProj);
+		cameraStill = isStill(eyeX - lastEyeX, eyeY - lastEyeY, eyeZ - lastEyeZ);
 		frameReady = true;
+	}
+
+	/**
+	 * Where the frame is really seen from: the camera position plus what the matrices add to it, such as view
+	 * bobbing. It is the point that projects to x = y = w = 0.
+	 */
+	private void locateEye(Matrix4f m) {
+		double ax = m.m00(), ay = m.m10(), az = m.m20();
+		double bx = m.m01(), by = m.m11(), bz = m.m21();
+		double cx = m.m03(), cy = m.m13(), cz = m.m23();
+		double bcx = by * cz - bz * cy, bcy = bz * cx - bx * cz, bcz = bx * cy - by * cx;
+		double cax = cy * az - cz * ay, cay = cz * ax - cx * az, caz = cx * ay - cy * ax;
+		double abx = ay * bz - az * by, aby = az * bx - ax * bz, abz = ax * by - ay * bx;
+		double scale = -1.0 / (ax * bcx + ay * bcy + az * bcz);
+		eyeX = frameX + (m.m30() * bcx + m.m31() * cax + m.m33() * abx) * scale;
+		eyeY = frameY + (m.m30() * bcy + m.m31() * cay + m.m33() * aby) * scale;
+		eyeZ = frameZ + (m.m30() * bcz + m.m31() * caz + m.m33() * abz) * scale;
+	}
+
+	private static boolean isStill(double dx, double dy, double dz) {
+		return dx * dx + dy * dy + dz * dz <= STILL_MOVE * STILL_MOVE;
 	}
 
 	// ---- Capture -------------------------------------------------------------------------------
@@ -216,16 +326,16 @@ public final class HiZOcclusion {
 		if (main == null || pass == null || !frameReady || !isCaptureDue()) {
 			return pass;
 		}
-		Slot slot = freeSlot();
-		if (slot == null) {
-			return pass;
-		}
 		CompiledRenderPipeline compiled;
 		try {
 			ensureResources();
 			compiled = RenderSystem.getCompiledPipeline(pipeline);
 		} catch (Throwable t) {
 			trip("setup", t);
+			return pass;
+		}
+		Slot slot = freeSlot();
+		if (slot == null) {
 			return pass;
 		}
 		GpuTextureView depthView = main.getDepthTextureView();
@@ -248,11 +358,16 @@ public final class HiZOcclusion {
 			slot.x = frameX;
 			slot.y = frameY;
 			slot.z = frameZ;
+			slot.eyeX = eyeX;
+			slot.eyeY = eyeY;
+			slot.eyeZ = eyeZ;
 			slot.frame = frameNumber;
+			slot.nanos = System.nanoTime();
 			encoder.copyTextureToBuffer(target, slot.buffer, 0L, () -> complete(slot, gen), 0);
 			captures++;
 			lastCaptureViewProj.set(frameViewProj);
-			lastCaptureFrame = frameNumber;
+			lastCaptureNanos = slot.nanos;
+			captured = true;
 			lastCaptureX = frameX;
 			lastCaptureY = frameY;
 			lastCaptureZ = frameZ;
@@ -275,10 +390,16 @@ public final class HiZOcclusion {
 	}
 
 	private boolean isCaptureDue() {
-		if (frameNumber - lastCaptureFrame >= STILL_INTERVAL) {
+		if (!cameraStill) {
+			return false;
+		}
+		long since = System.nanoTime() - lastCaptureNanos;
+		if (!captured || since >= STILL_INTERVAL_NANOS) {
 			return true;
 		}
-		// The view-projection is camera-relative, so a moved camera is checked separately.
+		if (since < TURNING_INTERVAL_NANOS) {
+			return false;
+		}
 		return !frameViewProj.equals(lastCaptureViewProj, 1.0e-5f)
 			|| frameX != lastCaptureX || frameY != lastCaptureY || frameZ != lastCaptureZ;
 	}
@@ -335,9 +456,13 @@ public final class HiZOcclusion {
 		latestX = slot.x;
 		latestY = slot.y;
 		latestZ = slot.z;
+		latestEyeX = slot.eyeX;
+		latestEyeY = slot.eyeY;
+		latestEyeZ = slot.eyeZ;
 		latestFrame = slot.frame;
-		latestVersion++;
+		latestNanos = slot.nanos;
 		hasLatest = true;
+		latestVersion++;
 		pyramidDirty = true;
 		readbacks++;
 	}
@@ -346,25 +471,22 @@ public final class HiZOcclusion {
 
 	/**
 	 * Starts this frame's tests; false when no usable data (nothing read back yet, data too old,
-	 * or the camera moved too far since the capture). Render thread, after {@link #beginFrame}.
+	 * or the camera moved since the capture). Render thread, after {@link #beginFrame}.
 	 */
 	public boolean beginTests() {
 		testing = false;
-		if (!hasLatest || !isEnabled() || frameNumber - latestFrame > MAX_DATA_AGE_FRAMES) {
+		if (!hasLatest || !isEnabled()
+			|| (frameNumber - latestFrame > MAX_DATA_AGE_FRAMES && System.nanoTime() - latestNanos > MAX_DATA_AGE_NANOS)) {
 			return false;
 		}
-		double dx = frameX - latestX;
-		double dy = frameY - latestY;
-		double dz = frameZ - latestZ;
-		double moved = Math.sqrt(dx * dx + dy * dy + dz * dz);
-		if (moved > MAX_MOVE) {
+		if (!isStill(eyeX - latestEyeX, eyeY - latestEyeY, eyeZ - latestEyeZ)) {
 			movedFrames++;
 			return false;
 		}
 		if (pyramidDirty) {
 			buildPyramid();
+			pyramidDirty = false;
 		}
-		inflate = BASE_INFLATE + (float) moved;
 		Matrix4f m = latestViewProj;
 		m00 = m.m00(); m01 = m.m01(); m02 = m.m02(); m03 = m.m03();
 		m10 = m.m10(); m11 = m.m11(); m12 = m.m12(); m13 = m.m13();
@@ -405,12 +527,12 @@ public final class HiZOcclusion {
 			y1 = SectionGeometryBounds.get(bounds, 4);
 			z1 = SectionGeometryBounds.get(bounds, 5);
 		}
-		float bx0 = (float) (ox - latestX) + x0 - inflate;
-		float by0 = (float) (oy - latestY) + y0 - inflate;
-		float bz0 = (float) (oz - latestZ) + z0 - inflate;
-		float bx1 = (float) (ox - latestX) + x1 + inflate;
-		float by1 = (float) (oy - latestY) + y1 + inflate;
-		float bz1 = (float) (oz - latestZ) + z1 + inflate;
+		float bx0 = (float) (ox - latestX) + x0 - BASE_INFLATE;
+		float by0 = (float) (oy - latestY) + y0 - BASE_INFLATE;
+		float bz0 = (float) (oz - latestZ) + z0 - BASE_INFLATE;
+		float bx1 = (float) (ox - latestX) + x1 + BASE_INFLATE;
+		float by1 = (float) (oy - latestY) + y1 + BASE_INFLATE;
+		float bz1 = (float) (oz - latestZ) + z1 + BASE_INFLATE;
 
 		float minX = Float.POSITIVE_INFINITY;
 		float minY = Float.POSITIVE_INFINITY;
@@ -495,10 +617,34 @@ public final class HiZOcclusion {
 				}
 			}
 		}
-		pyramidDirty = false;
 	}
 
 	// ---- Lifecycle and stats -------------------------------------------------------------------
+
+	/**
+	 * A section that already had terrain got a new mesh: close to the camera, what it used to hide may show now,
+	 * and the captured depth does not know. Everything is drawn until the next capture arrives. Any thread.
+	 */
+	public void onTerrainReplaced(int sectionX, int sectionY, int sectionZ) {
+		if (Math.abs(sectionX - cameraSectionX) <= REPLACED_RADIUS
+			&& Math.abs(sectionY - cameraSectionY) <= REPLACED_RADIUS
+			&& Math.abs(sectionZ - cameraSectionZ) <= REPLACED_RADIUS) {
+			terrainReplaced = true;
+		}
+	}
+
+	private void discardIfTerrainReplaced() {
+		if (terrainReplaced) {
+			terrainReplaced = false;
+			discardFrames = 2; // the change may only be drawn from the next frame on
+		}
+		if (discardFrames > 0) {
+			discardFrames--;
+			generation++;
+			hasLatest = false;
+			captured = false;
+		}
+	}
 
 	/** Forgets all depth data (world change, terrain reset); in-flight readbacks are ignored. */
 	public void reset() {
@@ -506,7 +652,7 @@ public final class HiZOcclusion {
 		hasLatest = false;
 		testing = false;
 		frameReady = false;
-		lastCaptureFrame = Long.MIN_VALUE / 2;
+		captured = false;
 	}
 
 	private void trip(String stage, Throwable t) {
@@ -526,6 +672,10 @@ public final class HiZOcclusion {
 		for (int i = 0; i < now.length; i++) {
 			d[i] = now[i] - (start != null && i < start.length ? start[i] : 0L);
 		}
+		if (isAvailable() && !isEnabled()) {
+			return String.format(Locale.ROOT, "Oclusão Hi-Z -> em espera: a GPU não é o limite (espera por ela: %.0f%% do frame)%n",
+				100.0 * GpuLimitMonitor.getInstance().waitShare());
+		}
 		if (!isEnabled()) {
 			return String.format(Locale.ROOT, "Oclusão Hi-Z -> desligada%s%n", tripped ? " (após erro, veja o log)" : "");
 		}
@@ -533,7 +683,7 @@ public final class HiZOcclusion {
 		double perFrameUs = d[2] > 0 ? d[6] / 1e3 / d[2] : 0.0;
 		double hiddenPerFrame = d[2] > 0 ? (double) d[5] / d[2] : 0.0;
 		return String.format(Locale.ROOT,
-			"Oclusão Hi-Z -> capturas: %d, lidas de volta: %d | frames com corte: %d de %d (%d sem corte por movimento rápido) | seções testadas: %d, escondidas: %d (%.1f%%, %.0f por frame) | teste: %.0f µs por frame%n",
+			"Oclusão Hi-Z -> capturas: %d, lidas de volta: %d | frames com corte: %d de %d (%d sem corte por movimento) | seções testadas: %d, escondidas: %d (%.1f%%, %.0f por frame) | teste: %.0f µs por frame%n",
 			d[0], d[1], d[2], frames, d[3], d[4], d[5], hiddenPct, hiddenPerFrame, perFrameUs);
 	}
 
@@ -544,7 +694,11 @@ public final class HiZOcclusion {
 		double x;
 		double y;
 		double z;
+		double eyeX;
+		double eyeY;
+		double eyeZ;
 		long frame;
+		long nanos;
 
 		Slot(GpuBuffer buffer) {
 			this.buffer = buffer;

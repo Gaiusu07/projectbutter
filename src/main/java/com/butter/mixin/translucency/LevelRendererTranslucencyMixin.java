@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.world.phys.Vec3;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,41 +29,48 @@ public class LevelRendererTranslucencyMixin {
 		}
 	}
 
-	@Inject(method = "scheduleResort", at = @At("HEAD"), cancellable = true)
-	private void butter$onScheduleResort(
+	/** On the calls, not inside the method: it runs for every visible translucent section every frame, and an inject would allocate each time. */
+	@WrapWithCondition(
+		method = "scheduleTranslucentSectionResort",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;scheduleResort(Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;Lnet/minecraft/client/renderer/chunk/TranslucencyPointOfView;Lnet/minecraft/world/phys/Vec3;ZZ)V")
+	)
+	private boolean butter$onScheduleResort(
+		LevelRenderer renderer,
 		SectionRenderDispatcher.RenderSection section,
 		TranslucencyPointOfView pov,
 		Vec3 cameraPos,
 		boolean forceResort,
-		boolean isNear,
-		CallbackInfo ci
+		boolean isNear
 	) {
 		try {
 			if (section == null
 				|| !section.hasTranslucentGeometry()
 				|| section.transparencyResortingScheduled()) {
-				return;
+				return true;
 			}
 			Minecraft mc = Minecraft.getInstance();
 			if (mc.gameRenderer != null && mc.gameRenderer.useImprovedTransparency()) {
 				// Order-independent transparency: nothing is sorted at all.
-				return;
+				return true;
 			}
 			AsyncTranslucencySorter sorter = AsyncTranslucencySorter.getInstance();
 			switch (sorter.decideResort(section.getSectionNode(), cameraPos, forceResort, isNear)) {
 				case VANILLA -> {
 				}
-				case SKIP -> ci.cancel();
+				case SKIP -> {
+					return false;
+				}
 				case RESORT -> {
 					if (!section.getSectionMesh().isDifferentPointOfView(pov.set(cameraPos, section.getSectionNode()))) {
 						sorter.noteForcedResort();
 					}
 					section.resortTransparency();
-					ci.cancel();
+					return false;
 				}
 			}
 		} catch (Throwable t) {
 			AsyncTranslucencySorter.getInstance().tripFallback("LevelRenderer.scheduleResort", t);
 		}
+		return true;
 	}
 }

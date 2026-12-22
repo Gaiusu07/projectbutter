@@ -567,6 +567,22 @@ public class ButterConfigScreen extends Screen {
 						v -> draft.general.releaseOldWorld = v,
 						defaults.general.releaseOldWorld
 					));
+					sink.accept(boolOption(
+						"butter.option.shared_light_maps",
+						"butter.option.shared_light_maps.tooltip",
+						() -> draft.general.sharedLightMaps,
+						v -> draft.general.sharedLightMaps = v,
+						defaults.general.sharedLightMaps
+					));
+				}
+				if (this.generalTechnical == false) {
+					sink.accept(boolOption(
+						"butter.option.low_latency",
+						"butter.option.low_latency.tooltip",
+						() -> draft.pacing.lowLatency,
+						v -> draft.pacing.lowLatency = v,
+						defaults.pacing.lowLatency
+					));
 				}
 				if (this.generalTechnical == false) {
 					sink.accept(boolOption(
@@ -687,6 +703,35 @@ public class ButterConfigScreen extends Screen {
 					v -> draft.vulkanChunk.lodStartChunks = v,
 					defaults.vulkanChunk.lodStartChunks
 				));
+				sink.accept(boolOption(
+					"butter.option.reuse_block_copies",
+					"butter.option.reuse_block_copies.tooltip",
+					() -> draft.vulkanChunk.reuseBlockCopies,
+					v -> draft.vulkanChunk.reuseBlockCopies = v,
+					defaults.vulkanChunk.reuseBlockCopies
+				));
+				sink.accept(boolOption(
+					"butter.option.mesh_cache",
+					"butter.option.mesh_cache.tooltip",
+					() -> draft.vulkanChunk.meshCache,
+					v -> draft.vulkanChunk.meshCache = v,
+					defaults.vulkanChunk.meshCache
+				));
+				sink.accept(boolOption(
+					"butter.option.mesh_cache_disk",
+					"butter.option.mesh_cache_disk.tooltip",
+					() -> draft.vulkanChunk.meshCacheDisk,
+					v -> draft.vulkanChunk.meshCacheDisk = v,
+					defaults.vulkanChunk.meshCacheDisk
+				));
+				sink.accept(intOption(
+					"butter.option.mesh_cache_disk_mb",
+					"butter.option.mesh_cache_disk_mb.tooltip",
+					64, 8192, "butter.ui.unit.mb",
+					() -> draft.vulkanChunk.meshCacheDiskMb,
+					v -> draft.vulkanChunk.meshCacheDiskMb = v,
+					defaults.vulkanChunk.meshCacheDiskMb
+				));
 				sink.accept(intOption(
 					"butter.option.max_builds",
 					"butter.option.max_builds.tooltip",
@@ -737,6 +782,20 @@ public class ButterConfigScreen extends Screen {
 					() -> draft.vulkanChunk.asyncTranslucencySort,
 					v -> draft.vulkanChunk.asyncTranslucencySort = v,
 					defaults.vulkanChunk.asyncTranslucencySort
+				));
+				sink.accept(boolOption(
+					"butter.option.learned_region_sizes",
+					"butter.option.learned_region_sizes.tooltip",
+					() -> draft.vulkanChunk.learnedRegionSizes,
+					v -> draft.vulkanChunk.learnedRegionSizes = v,
+					defaults.vulkanChunk.learnedRegionSizes
+				));
+				sink.accept(boolOption(
+					"butter.option.threaded_draw_list",
+					"butter.option.threaded_draw_list.tooltip",
+					() -> draft.vulkanChunk.threadedDrawList,
+					v -> draft.vulkanChunk.threadedDrawList = v,
+					defaults.vulkanChunk.threadedDrawList
 				));
 				sink.accept(boolOption(
 					"butter.option.region_command_cache",
@@ -807,6 +866,13 @@ public class ButterConfigScreen extends Screen {
 					v -> draft.visibility.surfaceCaveCulling = v,
 					defaults.visibility.surfaceCaveCulling
 				));
+				sink.accept(boolOption(
+					"butter.option.prebuild_hidden_sections",
+					"butter.option.prebuild_hidden_sections.tooltip",
+					() -> draft.visibility.prebuildHiddenSections,
+					v -> draft.visibility.prebuildHiddenSections = v,
+					defaults.visibility.prebuildHiddenSections
+				));
 				sink.accept(intOption(
 					"butter.option.cave_culling_margin",
 					"butter.option.cave_culling_margin.tooltip",
@@ -828,6 +894,20 @@ public class ButterConfigScreen extends Screen {
 					() -> draft.visibility.hiZOcclusionCulling,
 					v -> draft.visibility.hiZOcclusionCulling = v,
 					defaults.visibility.hiZOcclusionCulling
+				));
+				sink.accept(boolOption(
+					"butter.option.gpu_occlusion_culling",
+					"butter.option.gpu_occlusion_culling.tooltip",
+					() -> draft.visibility.gpuOcclusionCulling,
+					v -> draft.visibility.gpuOcclusionCulling = v,
+					defaults.visibility.gpuOcclusionCulling
+				));
+				sink.accept(boolOption(
+					"butter.option.hiz_only_when_gpu_limited",
+					"butter.option.hiz_only_when_gpu_limited.tooltip",
+					() -> draft.visibility.hiZOnlyWhenGpuLimited,
+					v -> draft.visibility.hiZOnlyWhenGpuLimited = v,
+					defaults.visibility.hiZOnlyWhenGpuLimited
 				));
 				sink.accept(boolOption(
 					"butter.option.fog_section_culling",
@@ -1012,6 +1092,20 @@ public class ButterConfigScreen extends Screen {
 					() -> draft.modpackEntities.occlusionEntityCulling,
 					v -> draft.modpackEntities.occlusionEntityCulling = v,
 					defaults.modpackEntities.occlusionEntityCulling
+				));
+				sink.accept(boolOption(
+					"butter.option.fast_particles",
+					"butter.option.fast_particles.tooltip",
+					() -> draft.modpackEntities.fastParticles,
+					v -> draft.modpackEntities.fastParticles = v,
+					defaults.modpackEntities.fastParticles
+				));
+				sink.accept(boolOption(
+					"butter.option.wall_culling",
+					"butter.option.wall_culling.tooltip",
+					() -> draft.modpackEntities.wallCulling,
+					v -> draft.modpackEntities.wallCulling = v,
+					defaults.modpackEntities.wallCulling
 				));
 				sink.accept(boolOption(
 					"butter.option.offscreen_entity_tick_skip",

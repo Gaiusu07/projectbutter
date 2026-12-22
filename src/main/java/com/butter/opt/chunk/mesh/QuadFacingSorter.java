@@ -27,6 +27,7 @@ import java.util.Map;
  */
 public final class QuadFacingSorter {
 	public static final int GROUP_COUNT = 7;
+	private static final Direction[] DIRECTIONS = Direction.values();
 	public static final int UNASSIGNED = 0;
 	private static final float AXIS_EPSILON = 1.0e-4f;
 
@@ -171,7 +172,7 @@ public final class QuadFacingSorter {
 	}
 
 	private static float planeOf(int dirOrdinal, float x, float y, float z) {
-		Direction dir = Direction.values()[dirOrdinal];
+		Direction dir = DIRECTIONS[dirOrdinal];
 		return switch (dir.getAxis()) {
 			case X -> x;
 			case Y -> y;

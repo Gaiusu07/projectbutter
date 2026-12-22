@@ -215,7 +215,6 @@ public final class AuxTerrainPassRenderer {
 		CommandEncoder encoder = device.createCommandEncoder();
 		encoder.writeToBuffer(infoBuf.slice(0L, infoLen), infoStaging);
 		encoder.writeToBuffer(cmdBuf.slice(0L, cmdLen), cmdStaging);
-		encoder.submit();
 
 		return new Prepared(request, frame, infoBuf.slice(0L, infoLen), cmdBuf, batches, sections, commands, facingCulled[0]);
 	}

@@ -38,6 +38,21 @@ public final class VulkanBufferArena {
 	private GpuBuffer gpuBuffer;
 	private GpuBufferSlice fullSlice;
 	private int capacityBytes = 0;
+	/** Bytes in segments now, the most ever at once, and the peak last reported to the size learner. */
+	private int usedBytes;
+	private int peakUsedBytes;
+	/** Allocations and frees so far; the pool's last look at it, and how many looks in a row found no change. */
+	private int changes;
+	int seenChanges = -1;
+	int quietLooks;
+	boolean sampled;
+	/** Past this capacity the buffer grows by a quarter instead of a half. */
+	private volatile int slowGrowFromBytes = Integer.MAX_VALUE;
+	/**
+	 * The region stopped changing: its empty room past an eighth of what it holds is given back once. Cleared when it
+	 * grows again, so a region being built in does not shrink and grow over and over.
+	 */
+	private boolean settled;
 
 	public VulkanBufferArena(int initialCapacity, int maxCapacity) {
 		this("Butter Arena", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC, 16, initialCapacity, maxCapacity);
@@ -114,6 +129,9 @@ public final class VulkanBufferArena {
 			}
 			allocatedList.add(result);
 			activeSegments.incrementAndGet();
+			usedBytes += result.capacity;
+			changes++;
+			peakUsedBytes = Math.max(peakUsedBytes, usedBytes);
 			return result;
 		}
 	}
@@ -136,9 +154,7 @@ public final class VulkanBufferArena {
 		} else {
 			GpuDevice device = RenderSystem.tryGetDevice();
 			if (device != null) {
-				CommandEncoder transientEncoder = device.createCommandEncoder();
-				transientEncoder.writeToBuffer(slice, payload);
-				transientEncoder.submit();
+				device.createCommandEncoder().writeToBuffer(slice, payload);
 			}
 		}
 	}
@@ -151,7 +167,10 @@ public final class VulkanBufferArena {
 			if (gpuBuffer == null || segment.offset + segment.capacity > capacityBytes) {
 				return;
 			}
-			allocatedList.remove(segment);
+			if (allocatedList.remove(segment)) {
+				usedBytes = Math.max(0, usedBytes - segment.capacity);
+				changes++;
+			}
 			activeSegments.updateAndGet(v -> Math.max(0, v - 1));
 			insertAndCoalesceLocked(segment, true);
 		}
@@ -224,15 +243,35 @@ public final class VulkanBufferArena {
 	/** Whether {@link #trimToFit} would shrink the buffer. */
 	public boolean wantsTrim() {
 		synchronized (lock) {
-			if (gpuBuffer == null || gpuBuffer.isClosed() || capacityBytes <= initialCapacity * 2) {
-				return false;
-			}
-			int usedEnd = 0;
-			for (int i = 0, n = allocatedList.size(); i < n; i++) {
-				Segment s = allocatedList.get(i);
-				usedEnd = Math.max(usedEnd, s.offset + s.capacity);
-			}
-			return usedEnd <= capacityBytes / 2;
+			return trimTargetLocked() > 0;
+		}
+	}
+
+	/** New capacity a trim would leave, or 0 when it would not shrink the buffer. */
+	private int trimTargetLocked() {
+		if (gpuBuffer == null || gpuBuffer.isClosed()) {
+			return 0;
+		}
+		int usedEnd = 0;
+		for (int i = 0, n = allocatedList.size(); i < n; i++) {
+			Segment s = allocatedList.get(i);
+			usedEnd = Math.max(usedEnd, s.offset + s.capacity);
+		}
+		if (capacityBytes > initialCapacity * 2 && usedEnd <= capacityBytes / 2) {
+			int newCap = Math.max(initialCapacity, alignUp(usedEnd + (usedEnd >> 2)));
+			return newCap < capacityBytes ? newCap : 0;
+		}
+		if (settled && usedEnd > 0) {
+			int newCap = alignUp(usedEnd + (usedEnd >> 3));
+			// Only when it gives back a sixth or more: a copy for a few kilobytes is not worth it.
+			return newCap <= capacityBytes - capacityBytes / 6 ? newCap : 0;
+		}
+		return 0;
+	}
+
+	void markSettled() {
+		synchronized (lock) {
+			settled = true;
 		}
 	}
 
@@ -241,20 +280,15 @@ public final class VulkanBufferArena {
 			return false;
 		}
 		synchronized (lock) {
-			if (gpuBuffer == null || gpuBuffer.isClosed() || capacityBytes <= initialCapacity * 2) {
+			int newCap = trimTargetLocked();
+			if (newCap <= 0) {
 				return false;
 			}
+			settled = false;
 			int usedEnd = 0;
 			for (int i = 0, n = allocatedList.size(); i < n; i++) {
 				Segment s = allocatedList.get(i);
 				usedEnd = Math.max(usedEnd, s.offset + s.capacity);
-			}
-			if (usedEnd > capacityBytes / 2) {
-				return false;
-			}
-			int newCap = Math.max(initialCapacity, alignUp(usedEnd + (usedEnd >> 2)));
-			if (newCap >= capacityBytes) {
-				return false;
 			}
 			GpuDevice device = RenderSystem.tryGetDevice();
 			if (device == null) {
@@ -330,6 +364,7 @@ public final class VulkanBufferArena {
 			this.allocatedList.clear();
 			this.activeSegments.set(0);
 			this.capacityBytes = 0;
+			this.usedBytes = 0;
 		}
 		if (old != null && !old.isClosed()) {
 			if (immediateClose) {
@@ -356,6 +391,23 @@ public final class VulkanBufferArena {
 		synchronized (lock) {
 			return capacityBytes;
 		}
+	}
+
+	/** The most bytes the segments ever held at once. */
+	public int getPeakUsedBytes() {
+		synchronized (lock) {
+			return peakUsedBytes;
+		}
+	}
+
+	int getChangeCount() {
+		synchronized (lock) {
+			return changes;
+		}
+	}
+
+	void setSlowGrowFromBytes(int bytes) {
+		this.slowGrowFromBytes = bytes;
 	}
 
 	public long getTotalReusedCount() {
@@ -386,8 +438,10 @@ public final class VulkanBufferArena {
 		if (device == null) {
 			return false;
 		}
-		// Grow by half, not double: every region arena keeps less empty room in VRAM.
-		int newCap = Math.min(maxCapacity, alignUp(Math.max(capacityBytes + (capacityBytes >> 1), capacityBytes + needed)));
+		// Grow by half, not double: every region arena keeps less empty room in VRAM. Past the typical size, by a quarter.
+		int step = capacityBytes >= slowGrowFromBytes ? capacityBytes >> 2 : capacityBytes >> 1;
+		settled = false;
+		int newCap = Math.min(maxCapacity, alignUp(Math.max(capacityBytes + step, capacityBytes + needed)));
 		if (newCap <= capacityBytes) {
 			return false;
 		}
@@ -399,9 +453,6 @@ public final class VulkanBufferArena {
 		if (oldBuf != null && !oldBuf.isClosed() && oldCap > 0) {
 			CommandEncoder activeEncoder = encoder != null ? encoder : device.createCommandEncoder();
 			activeEncoder.copyToBuffer(oldBuf.slice(0L, oldCap), newBuf.slice(0L, oldCap));
-			if (encoder == null) {
-				activeEncoder.submit();
-			}
 			RegionBufferPool.getInstance().deferBufferClose(oldBuf);
 		}
 

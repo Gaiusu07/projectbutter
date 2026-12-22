@@ -155,10 +155,10 @@ public final class CompactTerrainCodec {
 			return;
 		}
 		try {
-			int mask = 0;
+			int mask = holder.butter$compactLayerMask(); // set for layers copied from the mesh cache
 			for (Map.Entry<ChunkSectionLayer, MeshData> entry : results.renderedLayers.entrySet()) {
 				MeshData mesh = entry.getValue();
-				if (mesh == null || mesh.drawState().format() != SOURCE) {
+				if (mesh == null || mesh.drawState().format() != SOURCE || (mask & (1 << entry.getKey().ordinal())) != 0) {
 					continue;
 				}
 				int count = mesh.drawState().vertexCount();

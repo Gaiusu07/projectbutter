@@ -5,6 +5,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Deque;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -23,6 +25,12 @@ public abstract class ClientLightUpdateBudgetMixin {
 
 	@Unique
 	private long butter$pollNanos;
+
+	/** Before the rebuild debounce, which may cancel this call: the light changes either way. */
+	@Inject(method = "setBlocksDirty", at = @At("HEAD"))
+	private void butter$blockChanged(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo ci) {
+		ClientLightBudget.onBlockChanged();
+	}
 
 	@Inject(method = "pollLightUpdates", at = @At("HEAD"), cancellable = true, require = 0)
 	private void butter$budgetedPoll(CallbackInfo ci) {

@@ -30,6 +30,7 @@ public class MinecraftReleaseOldWorldMixin {
 	@org.spongepowered.asm.mixin.Unique
 	private void butter$release() {
 		Minecraft mc = (Minecraft) (Object) this;
+		com.butter.opt.chunk.SectionCopyPool.clear();
 		var general = ButterConfigManager.get().general;
 		if (!general.modEnabled || !general.releaseOldWorld || mc.level != null) {
 			return;

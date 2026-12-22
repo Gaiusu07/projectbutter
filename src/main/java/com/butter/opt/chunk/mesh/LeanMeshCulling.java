@@ -60,15 +60,15 @@ public final class LeanMeshCulling {
 	// ---- fluids -------------------------------------------------------------------------------
 
 	/**
-	 * True when the surface of the still fluid at {@code pos}, under the solid {@code above}, can
-	 * not be seen from anywhere.
+	 * True when the surface of the still fluid at {@code pos} lies under a solid block and can not
+	 * be seen from anywhere.
 	 */
-	public static boolean isFluidSurfaceHidden(BlockAndTintGetter level, BlockPos pos, FluidState fluid, BlockState above) {
-		if (!fluid.isSource() || !above.isSolidRender() || !isEnabled()) {
+	public static boolean isFluidSurfaceHidden(BlockAndTintGetter level, BlockPos pos, FluidState fluid) {
+		Walk walk = WALK.get();
+		if (!fluid.isSource() || !level.getBlockState(walk.cursor.set(pos.getX(), pos.getY() + 1, pos.getZ())).isSolidRender() || !isEnabled()) {
 			return false;
 		}
 		FLUID_TESTED.increment();
-		Walk walk = WALK.get();
 		walk.visited = 0;
 		walk.size = 0;
 		Fluid type = fluid.getType();

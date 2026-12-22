@@ -79,8 +79,8 @@ public final class EntityOcclusionCuller {
 	}
 
 	/** Called after vanilla's {@code isEntityVisible} returned true: true when it must be hidden. */
-	public boolean shouldSkipRender(Entity entity) {
-		if (isCulled(entity)) {
+	public boolean shouldSkipRender(Entity entity, float partialTick) {
+		if (isCulled(entity) || WallCuller.getInstance().isHidden(entity, partialTick)) {
 			renderCulled.incrementAndGet();
 			com.butter.metrics.ModCostTracker.getInstance().increment(entity.getType(), com.butter.metrics.ModCostTracker.ENTITY_RENDER_CULLED);
 			return true;

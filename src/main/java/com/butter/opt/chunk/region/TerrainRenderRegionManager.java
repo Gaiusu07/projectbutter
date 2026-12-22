@@ -21,6 +21,7 @@ import com.butter.opt.pacing.FramePacingBudget;
 import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.visibility.VisibilityContextMode;
 import com.butter.opt.visibility.VisibilityContextTracker;
+import com.butter.opt.visibility.gpu.GpuOcclusionCuller;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
@@ -42,6 +43,7 @@ import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fc;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -62,6 +64,7 @@ public final class TerrainRenderRegionManager {
 	private static final int LAYER_COUNT = ChunkSectionLayer.values().length;
 	private static final int CHUNK_INFO_BYTES = DynamicGpuData.CHUNK_SECTION_UBO_SIZE; // 16 bytes
 	private static final int INDIRECT_CMD_BYTES = RenderPass.INDIRECT_INDEXED_DRAW_SIZE; // 20 bytes
+	private static final int CULL_SECTION_BYTES = 16;
 	private static final int INITIAL_REGION_SLOTS = 256;
 	private static final int INITIAL_BATCH_SLOTS = 128;
 
@@ -69,6 +72,8 @@ public final class TerrainRenderRegionManager {
 
 	private final EnumMap<ChunkSectionLayer, List<ChunkSectionsToRender.GpuMultiDrawIndexedIndirect>> emptyDrawGroups;
 	private final Long2ObjectOpenHashMap<RenderRegion> regions = new Long2ObjectOpenHashMap<>(INITIAL_REGION_SLOTS);
+	/** {@link RenderRegion#gpuSlot} numbers in use; guarded by {@link #regionMapLock}. */
+	private final java.util.BitSet regionSlots = new java.util.BitSet(INITIAL_REGION_SLOTS);
 	private final Object regionMapLock = new Object();
 	private final AtomicBoolean fallbackTripped = new AtomicBoolean(false);
 
@@ -90,6 +95,48 @@ public final class TerrainRenderRegionManager {
 	private ByteBuffer cmdStagingBuf = ByteBuffer.allocateDirect(INITIAL_REGION_SLOTS * 24 * INDIRECT_CMD_BYTES)
 		.order(ByteOrder.LITTLE_ENDIAN);
 
+	/** Per section of the info buffer: its geometry box and its place in the visibility history (GPU culling only). */
+	private ByteBuffer sectionStagingBuf = ByteBuffer.allocateDirect(INITIAL_REGION_SLOTS * 16 * CULL_SECTION_BYTES)
+		.order(ByteOrder.LITTLE_ENDIAN);
+
+	/** Below these, waking the helper threads costs more than they save. */
+	private static final int THREADED_MIN_SECTIONS = 2048;
+	private static final int THREADED_MIN_REGIONS = 12;
+	private static final int PIECE_SECTIONS = 256;
+	private static final int PIECE_STRIDE = 16;
+	private static final int CMD_INTS = 4;
+	private static final int FOUND_FADING = 1 << 8;
+	private static final int FOUND_ANIMATED = 1 << 9;
+	private static final int FOUND_INDEX_SHIFT = 10;
+	private static final ChunkSectionLayer[] LAYERS = ChunkSectionLayer.values();
+
+	private DrawListThreads threads;
+	private boolean threadsAsked;
+	private final java.util.function.IntConsumer findPiece = this::findPiece;
+	private final java.util.function.IntConsumer buildRegion = r -> buildRegionCommands(activeRegions[r]);
+	private final java.util.function.IntConsumer writeRegion = r -> writeRegionCommands(activeRegions[r]);
+	// What the pieces of the list being built read; set before they start.
+	private ObjectArrayList<SectionRenderDispatcher.RenderSection> jobSections;
+	private int jobTotal;
+	private long jobNowMillis;
+	private long jobFadeMillis;
+	private boolean jobGpuCulling;
+	private boolean jobFogCulling;
+	private boolean jobOccluding;
+	private boolean jobReverseTranslucent;
+	private int jobInfoCount;
+	private int jobSharedQuadIndices;
+	private long jobCommands;
+	/** What each piece found: drawn sections, fog tested and hidden, tested and hidden behind terrain, any missing. */
+	private int[] pieceCounts = new int[16 * PIECE_STRIDE];
+	/** Per section drawn: its region, and packed its place in the visible list, two flags and its local index. */
+	private RenderRegion[] foundRegions = new RenderRegion[4096];
+	private int[] foundSections = new int[4096];
+
+	private void findPiece(int piece) {
+		findSections(piece, piece * PIECE_SECTIONS, Math.min(jobTotal, (piece + 1) * PIECE_SECTIONS));
+	}
+
 	private final BatchSlot[][] layerBatches = new BatchSlot[LAYER_COUNT][];
 	private final int[] layerBatchCounts = new int[LAYER_COUNT];
 
@@ -98,7 +145,11 @@ public final class TerrainRenderRegionManager {
 	private int preparedSectionInfoCount = 0;
 	private int preparedCmdCount = 0;
 	private boolean lastPreparedReverseTranslucent = false;
-	private boolean lastBuildHadFading = true;
+	/** Sections still fading in, with their place in the info buffer: the only thing that changes while the rest is reused. */
+	private SectionRenderDispatcher.RenderSection[] fadingSections = new SectionRenderDispatcher.RenderSection[64];
+	private int[] fadingInfos = new int[64];
+	private int fadingCount;
+	private long lastPreparedFadeMillis;
 	private long lastPreparedUploadEpoch = -1L;
 	private int lastPreparedInputSize = -1;
 	private long lastPreparedSectionHash = 0L;
@@ -110,6 +161,10 @@ public final class TerrainRenderRegionManager {
 	private long lastPreparedCameraKey = Long.MIN_VALUE;
 	private long lastPreparedOcclusionVersion = Long.MIN_VALUE;
 	private long lastPreparedFogKey = Long.MIN_VALUE;
+	private boolean lastPreparedGpuCulling;
+	private int preparedOpaqueCmdCount;
+	private OpaqueDraw opaqueDraw;
+	private boolean drawingOpaqueAgain;
 	private final java.util.concurrent.atomic.AtomicLong facingQuadsCulled = new java.util.concurrent.atomic.AtomicLong();
 	private final java.util.concurrent.atomic.AtomicLong facingQuadsDrawn = new java.util.concurrent.atomic.AtomicLong();
 	// What the prepared commands hold, per layer, so every drawn frame can be counted (TerrainGpuStats).
@@ -117,9 +172,6 @@ public final class TerrainRenderRegionManager {
 	private final int[] preparedLayerSectionLayers = new int[LAYER_COUNT];
 	private final long[] preparedLayerQuadsDrawn = new long[LAYER_COUNT];
 	private final long[] preparedLayerQuadsSkipped = new long[LAYER_COUNT];
-	private int curSectionLayers;
-	private long curQuadsDrawn;
-	private long curQuadsSkipped;
 	private long lastStatsFrame = Long.MIN_VALUE;
 	/** The empty vanilla {@link ChunkSectionsToRender} handed back for the frame Butter draws itself. */
 	private ChunkSectionsToRender activeSentinel = null;
@@ -191,7 +243,7 @@ public final class TerrainRenderRegionManager {
 		if (mc != null) {
 			mc.execute(() -> {
 				if (mc.level != null && mc.levelExtractor != null) {
-					mc.levelExtractor.allChanged();
+					com.butter.opt.chunk.cache.SectionMeshCache.rebuildAll(mc);
 				}
 			});
 		}
@@ -225,11 +277,17 @@ public final class TerrainRenderRegionManager {
 			&& ButterVulkanApi.getInstance().getActivePipelineHints().requiresShadowPass();
 	}
 
+	private RenderRegion createRegionLocked(long regionKey) {
+		int slot = regionSlots.nextClearBit(0);
+		regionSlots.set(slot);
+		return new RenderRegion(regionKey, slot);
+	}
+
 	public RenderRegion getOrCreateRegion(long regionKey) {
 		synchronized (regionMapLock) {
 			RenderRegion existing = regions.get(regionKey);
 			if (existing == null) {
-				existing = new RenderRegion(regionKey);
+				existing = createRegionLocked(regionKey);
 				regions.put(regionKey, existing);
 			}
 			return existing;
@@ -252,7 +310,9 @@ public final class TerrainRenderRegionManager {
 			}
 			if (region.isEmpty()) {
 				synchronized (regionMapLock) {
-					regions.remove(regionKey);
+					if (regions.remove(regionKey) != null) {
+						regionSlots.clear(region.gpuSlot);
+					}
 				}
 				RegionBufferPool.getInstance().unregisterRegion(region, false);
 			}
@@ -276,7 +336,7 @@ public final class TerrainRenderRegionManager {
 				if (visBitmask == com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK) {
 					return;
 				}
-				region = new RenderRegion(regionKey);
+				region = createRegionLocked(regionKey);
 				regions.put(regionKey, region);
 			}
 		}
@@ -379,6 +439,9 @@ public final class TerrainRenderRegionManager {
 			occlusion.beginFrame(null, 0, 0, 0);
 		}
 		boolean occluding = occlusion.beginTests();
+		GpuOcclusionCuller gpuCuller = GpuOcclusionCuller.getInstance();
+		opaqueDraw = null;
+		boolean gpuCulling = occCam != null && gpuCuller.beginFrame(modelViewMatrix, occCam.x, occCam.y, occCam.z);
 		boolean fogCulling = occCam != null && com.butter.opt.visibility.FogSectionCulling.beginFrame(occCam.x, occCam.y, occCam.z);
 		long fogKey = fogCulling ? com.butter.opt.visibility.FogSectionCulling.frameKey() : 0L;
 		long occlusionVersion = occlusion.testVersion();
@@ -392,7 +455,7 @@ public final class TerrainRenderRegionManager {
 				? BlockPos.asLong(camBlockX, camBlockY, camBlockZ)
 				: Long.MAX_VALUE;
 
-			if (total > 0 && !lastBuildHadFading && preparedSlices != null) {
+			if (total > 0 && preparedSlices != null) {
 				GpuBuffer infoBuf = preparedSlices.chunkSectionInfosSlice().buffer();
 				GpuBuffer cmdBuf = preparedSlices.commandBuffer();
 				if (infoBuf != null && !infoBuf.isClosed() && cmdBuf != null && !cmdBuf.isClosed()) {
@@ -403,7 +466,11 @@ public final class TerrainRenderRegionManager {
 						&& sectionHash == lastPreparedSectionHash
 						&& cameraKey == lastPreparedCameraKey
 						&& occlusionVersion == lastPreparedOcclusionVersion
-						&& fogKey == lastPreparedFogKey) {
+						&& fogKey == lastPreparedFogKey
+						&& fadeInMillis == lastPreparedFadeMillis
+						&& gpuCulling == lastPreparedGpuCulling
+						&& (!gpuCulling || setUpGpuCulling(gpuCuller, true))) {
+						updateFading(nowMillis, fadeInMillis);
 						framePreparedForDispatch = true;
 						SmartTextureAnimationController animCtrl = SmartTextureAnimationController.getInstance();
 						for (int a = 0; a < activeAnimatedSectionCount; a++) {
@@ -425,98 +492,72 @@ public final class TerrainRenderRegionManager {
 			}
 			activeRegionCount = 0;
 			activeAnimatedSectionCount = 0;
-			SmartTextureAnimationController animCtrl = SmartTextureAnimationController.getInstance();
-			ensureInfoStagingCapacity(Math.max(1, total));
-			infoStagingBuf.clear();
+			clearFading();
+			ensureStagingCapacity(total, gpuCulling);
+			DrawListThreads helpers = total >= THREADED_MIN_SECTIONS ? helperThreads() : null;
+			jobSections = visibleSections;
+			jobTotal = total;
+			jobNowMillis = nowMillis;
+			jobFadeMillis = fadeInMillis;
+			jobGpuCulling = gpuCulling;
+			jobFogCulling = fogCulling;
+			jobOccluding = occluding;
+			long occStart = occluding ? System.nanoTime() : 0L;
+			int pieces = 1;
+			synchronized (regionMapLock) {
+				// Nothing changes the map while the pieces read it.
+				if (helpers == null) {
+					findSections(0, 0, total);
+				} else {
+					pieces = (total + PIECE_SECTIONS - 1) / PIECE_SECTIONS;
+					if (pieceCounts.length < pieces * PIECE_STRIDE) {
+						pieceCounts = new int[pieces * 2 * PIECE_STRIDE];
+					}
+					helpers.run(findPiece, pieces);
+				}
+			}
+			jobSections = null;
 
 			int sectionInfoCount = 0;
-			// Most draw commands this frame can emit: one per section layer, or one per facing group.
-			int maxDraws = 0;
-			boolean anyFading = false;
-			long occTested = 0L;
-			long occHidden = 0L;
-			long fogTested = 0L;
-			long fogHidden = 0L;
-			long occStart = occluding ? System.nanoTime() : 0L;
+			int fogTested = 0;
+			int fogHidden = 0;
+			int occTested = 0;
+			int occHidden = 0;
 			boolean sawCompiledMissingFromButter = false;
-			long prevRegionKey = Long.MIN_VALUE;
-			RenderRegion prevRegion = null;
-
-			synchronized (regionMapLock) {
-				for (int i = 0; i < total; i++) {
-					SectionRenderDispatcher.RenderSection section = visibleSections.get(i);
-					if (section == null) {
-						continue;
+			for (int piece = 0; piece < pieces; piece++) {
+				int pc = piece * PIECE_STRIDE;
+				int from = piece * PIECE_SECTIONS;
+				int found = pieceCounts[pc];
+				fogTested += pieceCounts[pc + 1];
+				fogHidden += pieceCounts[pc + 2];
+				occTested += pieceCounts[pc + 3];
+				occHidden += pieceCounts[pc + 4];
+				sawCompiledMissingFromButter |= pieceCounts[pc + 5] != 0;
+				if (from != sectionInfoCount && found > 0) {
+					// Close the gap the pieces before left.
+					infoStagingBuf.put(sectionInfoCount * CHUNK_INFO_BYTES, infoStagingBuf, from * CHUNK_INFO_BYTES, found * CHUNK_INFO_BYTES);
+					if (gpuCulling) {
+						sectionStagingBuf.put(sectionInfoCount * CULL_SECTION_BYTES, sectionStagingBuf, from * CULL_SECTION_BYTES, found * CULL_SECTION_BYTES);
 					}
-					long sectionNode = section.getSectionNode();
-					long regionKey = RenderRegion.regionKeyForSection(sectionNode);
-					RenderRegion region;
-					if (regionKey == prevRegionKey) {
-						region = prevRegion;
-					} else {
-						region = regions.get(regionKey);
-						prevRegionKey = regionKey;
-						prevRegion = region;
-					}
-
-					if (region == null) {
-						SectionMesh mesh = section.getSectionMesh();
-						if (mesh != null && mesh.hasRenderableLayers()) {
-							sawCompiledMissingFromButter = true;
+				}
+				for (int e = from; e < from + found; e++) {
+					RenderRegion region = foundRegions[e];
+					int packed = foundSections[e];
+					int localIdx = packed & 0xFF;
+					if ((packed & (FOUND_ANIMATED | FOUND_FADING)) != 0) {
+						SectionRenderDispatcher.RenderSection section = visibleSections.get(packed >>> FOUND_INDEX_SHIFT);
+						if ((packed & FOUND_ANIMATED) != 0) {
+							appendActiveAnimatedSection(section.getSectionNode());
 						}
-						continue;
-					}
-
-					int localIdx = RenderRegion.localIndex(sectionNode);
-					if (region.layerFlags[localIdx] == 0) {
-						SectionMesh mesh = section.getSectionMesh();
-						if (mesh != null && mesh.hasRenderableLayers() && mesh != CompiledSectionMesh.UNCOMPILED) {
-							sawCompiledMissingFromButter = true;
-						}
-						continue;
-					}
-					if (fogCulling) {
-						fogTested++;
-						if (com.butter.opt.visibility.FogSectionCulling.isHidden(region.originX[localIdx], region.originY[localIdx], region.originZ[localIdx],
-							region.geometryBounds[localIdx])) {
-							fogHidden++;
-							continue;
+						if ((packed & FOUND_FADING) != 0) {
+							addFading(section, sectionInfoCount);
 						}
 					}
-					if (occluding) {
-						occTested++;
-						if (occlusion.isOccluded(region.originX[localIdx], region.originY[localIdx], region.originZ[localIdx],
-							region.geometryBounds[localIdx])) {
-							occHidden++;
-							continue;
-						}
-					}
-					if (animCtrl.markEntry(region.animSprites[localIdx])) {
-						appendActiveAnimatedSection(sectionNode);
-					}
-
-					float vis =fadeInMillis > 0L ? section.getVisibility(nowMillis, fadeInMillis) : 1.0f;
-					if (vis < 0.9999f) {
-						anyFading = true;
-					}
-
-					int infoIdx = sectionInfoCount++;
-					infoStagingBuf.putInt(region.originX[localIdx]);
-					infoStagingBuf.putInt(region.originY[localIdx]);
-					infoStagingBuf.putInt(region.originZ[localIdx]);
-					infoStagingBuf.putFloat(vis);
-
 					if (region.visibleCount == 0) {
 						appendActiveRegion(region);
 					}
 					region.visibleLocalIndices[region.visibleCount++] = localIdx;
-					region.visibleInfoIndices[localIdx] = infoIdx;
-					int flags = region.layerFlags[localIdx];
-					for (int l = 0; l < LAYER_COUNT; l++) {
-						if ((flags & (1 << l)) != 0) {
-							maxDraws += region.hasFacing[localIdx * LAYER_COUNT + l] ? QuadFacingSorter.GROUP_COUNT : 1;
-						}
-					}
+					region.visibleInfoIndices[localIdx] = sectionInfoCount++;
 				}
 			}
 
@@ -530,91 +571,86 @@ public final class TerrainRenderRegionManager {
 			if (sawCompiledMissingFromButter) {
 				// Butter is the only owner of terrain geometry, so vanilla has nothing to fall back
 				// to. A visible mesh missing from the arenas is one whose upload hasn't been flushed
-				// yet (or failed to allocate); draw everything else and don't cache this frame.
-				lastPreparedInputSize = -1;
+				// yet (or failed to allocate); draw everything else.
 				ButterDiagnostics.getInstance().recordVanillaChunkFallback();
 			}
 
-			curInfoCount = sectionInfoCount;
-			for (int l = 0; l < LAYER_COUNT; l++) {
-				layerBatchCounts[l] = 0;
+			// Each region's commands, kept from the last list or worked out again, on any thread.
+			jobReverseTranslucent = reverseTranslucent;
+			jobInfoCount = sectionInfoCount;
+			jobSharedQuadIndices = SharedQuadIndexBuffer.getInstance().getCapacityIndices();
+			if (activeRegionCount < THREADED_MIN_REGIONS) {
+				helpers = null;
 			}
+			runForRegions(helpers, buildRegion);
 
-			ensureCmdStagingCapacity(Math.max(1, maxDraws));
-			cmdStagingBuf.clear();
-
+			// Every region's place in the list is known now, so the regions can be written side by side.
 			int cmdCount = 0;
-			ChunkSectionLayer[] layers = ChunkSectionLayer.values();
-
 			for (int layerIdx = 0; layerIdx < LAYER_COUNT; layerIdx++) {
-				boolean reverse = layers[layerIdx].translucent() && reverseTranslucent;
-				byte layerBit = (byte) (1 << layerIdx);
+				layerBatchCounts[layerIdx] = 0;
+				boolean reverse = LAYERS[layerIdx].translucent() && reverseTranslucent;
 				int layerCmdStart = cmdCount;
-				curSectionLayers = 0;
-				curQuadsDrawn = 0L;
-				curQuadsSkipped = 0L;
-
-				if (!reverse) {
-					for (int r = 0; r < activeRegionCount; r++) {
-						RenderRegion region = activeRegions[r];
-						if (region.getSubchunkCount(layers[layerIdx]) == 0) {
-							continue;
-						}
-						VulkanBufferArena vArena = region.getVertexArena();
-						if (vArena == null || vArena.getGpuBuffer() == null) {
-							continue;
-						}
-						cmdCount = appendRegionLayerBatches(
-							region, layerIdx, layerBit, false, cmdCount
-						);
+				int sectionLayers = 0;
+				long quadsDrawn = 0L;
+				long quadsSkipped = 0L;
+				for (int r = 0; r < activeRegionCount; r++) {
+					RenderRegion region = activeRegions[reverse ? activeRegionCount - 1 - r : r];
+					int count = region.frameCmds[layerIdx];
+					if (count == 0) {
+						continue;
 					}
-				} else {
-					for (int r = activeRegionCount - 1; r >= 0; r--) {
-						RenderRegion region = activeRegions[r];
-						if (region.getSubchunkCount(layers[layerIdx]) == 0) {
-							continue;
-						}
-						VulkanBufferArena vArena = region.getVertexArena();
-						if (vArena == null || vArena.getGpuBuffer() == null) {
-							continue;
-						}
-						cmdCount = appendRegionLayerBatches(
-							region, layerIdx, layerBit, true, cmdCount
-						);
+					region.frameCmdStart[layerIdx] = cmdCount;
+					int[] batches = region.batchCache[layerIdx];
+					for (int b = 0, p = 0; b < region.batchCacheCount[layerIdx]; b++, p += 3) {
+						recordLayerBatch(layerIdx, region, (cmdCount + batches[p]) * INDIRECT_CMD_BYTES, batches[p + 1], (byte) batches[p + 2]);
 					}
+					long[] stats = region.statCache[layerIdx];
+					sectionLayers += (int) stats[0];
+					quadsDrawn += stats[1];
+					quadsSkipped += stats[2];
+					frameFacingCulled += stats[2];
+					frameFacingDrawn += stats[3];
+					cmdCount += count;
 				}
 				preparedLayerCmds[layerIdx] = cmdCount - layerCmdStart;
-				preparedLayerSectionLayers[layerIdx] = curSectionLayers;
-				preparedLayerQuadsDrawn[layerIdx] = curQuadsDrawn;
-				preparedLayerQuadsSkipped[layerIdx] = curQuadsSkipped;
+				preparedLayerSectionLayers[layerIdx] = sectionLayers;
+				preparedLayerQuadsDrawn[layerIdx] = quadsDrawn;
+				preparedLayerQuadsSkipped[layerIdx] = quadsSkipped;
+			}
+			for (int r = 0; r < activeRegionCount; r++) {
+				regionCacheHits += activeRegions[r].frameLayersKept;
+				regionCacheMisses += activeRegions[r].frameLayersBuilt;
 			}
 
 			preparedSectionInfoCount = sectionInfoCount;
 			preparedCmdCount = cmdCount;
+			preparedOpaqueCmdCount = cmdCount - preparedLayerCmds[ChunkSectionLayer.TRANSLUCENT.ordinal()];
 
 			if (sectionInfoCount > 0 && cmdCount > 0) {
-				infoStagingBuf.flip();
-				cmdStagingBuf.flip();
-				if (infoStagingBuf.remaining() != sectionInfoCount * CHUNK_INFO_BYTES
-					|| cmdStagingBuf.remaining() != cmdCount * INDIRECT_CMD_BYTES) {
-					// What the GPU would read must be exactly what was written; never draw otherwise.
-					reportBadDraw(String.format(java.util.Locale.ROOT, "staging holds %d info and %d command bytes for %d sections and %d commands",
-						infoStagingBuf.remaining(), cmdStagingBuf.remaining(), sectionInfoCount, cmdCount), 0L, Long.MIN_VALUE, -1);
-					preparedSlices = null;
-					framePreparedForDispatch = false;
-					return false;
+				int cmdBytes = cmdCount * INDIRECT_CMD_BYTES;
+				if (cmdStagingBuf.capacity() < cmdBytes) {
+					cmdStagingBuf = ByteBuffer.allocateDirect(Math.max(cmdBytes, cmdStagingBuf.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
 				}
+				jobCommands = MemoryUtil.memAddress(cmdStagingBuf, 0);
+				runForRegions(helpers, writeRegion);
+				infoStagingBuf.limit(sectionInfoCount * CHUNK_INFO_BYTES);
+				cmdStagingBuf.limit(cmdBytes);
+				sectionStagingBuf.limit(gpuCulling ? sectionInfoCount * CULL_SECTION_BYTES : 0);
 				preparedSlices = RegionBufferPool.getInstance().uploadFrameInfoAndCommands(
 					frameNum,
 					null,
 					infoStagingBuf,
 					sectionInfoCount * CHUNK_INFO_BYTES,
 					cmdStagingBuf,
-					cmdCount * INDIRECT_CMD_BYTES
+					cmdBytes,
+					gpuCulling ? sectionStagingBuf : null
 				);
 				if (preparedSlices == null) {
 					framePreparedForDispatch = false;
 					return false;
+				}
+				if (gpuCulling) {
+					setUpGpuCulling(gpuCuller, false);
 				}
 			} else {
 				preparedSlices = null;
@@ -628,11 +664,12 @@ public final class TerrainRenderRegionManager {
 			lastPreparedInputSize = total;
 			lastPreparedUploadEpoch = currentEpoch;
 			lastPreparedReverseTranslucent = reverseTranslucent;
-			lastBuildHadFading = anyFading;
+			lastPreparedFadeMillis = fadeInMillis;
 			lastPreparedSectionHash = sectionHash;
 			lastPreparedCameraKey = cameraKey;
 			lastPreparedOcclusionVersion = occlusionVersion;
 			lastPreparedFogKey = fogKey;
+			lastPreparedGpuCulling = gpuCulling;
 
 			framePreparedForDispatch = true;
 			return true;
@@ -647,158 +684,417 @@ public final class TerrainRenderRegionManager {
 		}
 	}
 
-	private int appendRegionLayerBatches(
-		RenderRegion region,
-		int layerIdx,
-		byte layerBit,
-		boolean reverse,
-		int cmdCount
-	) {
-		int visCount = region.visibleCount;
-		beginSanityRegion(region);
-		if (!reverse) {
-			VulkanBufferArena cacheIdxArena = region.getCustomIndexArena();
-			byte cacheFlags = (byte) ((facingCullActive ? 1 : 0) | (cacheIdxArena != null && cacheIdxArena.getGpuBuffer() != null ? 2 : 0));
-			long cacheCamKey = regionCacheOn ? regionCamKey(region) : 0L;
-			int cacheDrawVersion = region.drawVersion;
-			if (regionCacheOn && regionVisibleUnchanged(region)
-				&& region.cacheBuild[layerIdx] >= 0L && region.cacheBuild[layerIdx] >= region.visibleSetBuild
-				&& region.cacheDrawVersion[layerIdx] == cacheDrawVersion
-				&& region.cacheSaneEpoch[layerIdx] == region.saneEpoch
-				&& region.cacheCamKey[layerIdx] == cacheCamKey
-				&& region.cacheFlags[layerIdx] == cacheFlags) {
-				return replayRegionLayer(region, layerIdx, cmdCount);
-			}
-			int capStart = cmdCount;
-			int capBatchFrom = layerBatchCounts[layerIdx];
-			int capSec = curSectionLayers;
-			long capQd = curQuadsDrawn;
-			long capQs = curQuadsSkipped;
-			long capFc = frameFacingCulled;
-			long capFd = frameFacingDrawn;
-			int[] rec = region.facingPacked;
-			int saneEpoch = region.saneEpoch;
-			VulkanBufferArena customIdx = region.getCustomIndexArena();
-			boolean customIdxReady = customIdx != null && customIdx.getGpuBuffer() != null;
-
-			// Emit draws grouped by index mode (SHARED_QUAD, CUSTOM_SHORT, CUSTOM_INT) so order-independent
-			// layers stay coalesced instead of splitting every time modes alternate.
-			int sharedStart = cmdCount;
-			int sharedDraws = 0;
-			boolean hasCustomShort = false;
-			boolean hasCustomInt = false;
-			for (int k = 0; k < visCount; k++) {
-				int localIdx = region.visibleLocalIndices[k];
-				if ((region.layerFlags[localIdx] & layerBit) == 0) {
-					continue;
-				}
-				int slot = localIdx * LAYER_COUNT + layerIdx;
-				int rb = slot * RenderRegion.FACING_STRIDE;
-				int idxCount = rec[rb + RenderRegion.REC_INDEX_COUNT];
-				if (idxCount <= 0) {
-					continue;
-				}
-				if (rec[rb + RenderRegion.REC_SANE_EPOCH] != saneEpoch) {
-					if (!isSane(region, slot)) {
-						continue;
-					}
-					rec[rb + RenderRegion.REC_SANE_EPOCH] = saneEpoch;
-				}
-				byte mode = (byte) rec[rb + RenderRegion.REC_MODE];
-				if (mode != RenderRegion.INDEX_MODE_SHARED_QUAD) {
-					if (customIdxReady) {
-						if (mode == RenderRegion.INDEX_MODE_CUSTOM_SHORT) {
-							hasCustomShort = true;
-						} else if (mode == RenderRegion.INDEX_MODE_CUSTOM_INT) {
-							hasCustomInt = true;
-						}
-					}
-					continue;
-				}
-				if (facingCullActive && rec[rb + RenderRegion.REC_HAS_FACING] != 0) {
-					int emitted = emitFacingGroups(region, localIdx, slot, cmdCount);
-					curSectionLayers++;
-					cmdCount += emitted;
-					sharedDraws += emitted;
-					continue;
-				}
-				curSectionLayers++;
-				curQuadsDrawn += idxCount / 6;
-				ensureCmdStagingCapacity(cmdCount + 1);
-				cmdStagingBuf.putInt(idxCount);
-				cmdStagingBuf.putInt(1);
-				cmdStagingBuf.putInt(rec[rb + RenderRegion.REC_FIRST_INDEX]);
-				cmdStagingBuf.putInt(rec[rb + RenderRegion.REC_BASE_VERTEX]);
-				cmdStagingBuf.putInt(region.visibleInfoIndices[localIdx]);
-				cmdCount++;
-				sharedDraws++;
-			}
-			if (sharedDraws > 0) {
-				recordLayerBatch(layerIdx, region, sharedStart * INDIRECT_CMD_BYTES, sharedDraws, RenderRegion.INDEX_MODE_SHARED_QUAD);
-			}
-			if (hasCustomShort) {
-				cmdCount = emitCustomModePass(region, layerIdx, layerBit, visCount, RenderRegion.INDEX_MODE_CUSTOM_SHORT, cmdCount);
-			}
-			if (hasCustomInt) {
-				cmdCount = emitCustomModePass(region, layerIdx, layerBit, visCount, RenderRegion.INDEX_MODE_CUSTOM_INT, cmdCount);
-			}
-			if (regionCacheOn) {
-				captureRegionLayer(region, layerIdx, capStart, cmdCount, capBatchFrom, cacheCamKey, cacheFlags,
-					cacheDrawVersion, region.saneEpoch, capSec, capQd, capQs, capFc, capFd);
-			}
-			return cmdCount;
+	/**
+	 * Hands the prepared commands to the GPU culler for this frame.
+	 *
+	 * @return false when it failed: the commands must be built and uploaded again
+	 */
+	private boolean setUpGpuCulling(GpuOcclusionCuller culler, boolean reused) {
+		if (preparedSlices.sectionBuffer() == null) {
+			return false;
 		}
+		int slots;
+		synchronized (regionMapLock) {
+			slots = regionSlots.length();
+		}
+		try {
+			culler.recordFirstPass(preparedSlices.commandBuffer(), preparedSlices.chunkSectionInfosSlice().buffer(), preparedSlices.sectionBuffer(),
+				preparedOpaqueCmdCount, preparedCmdCount, preparedSectionInfoCount, slots, reused);
+			return true;
+		} catch (Throwable t) {
+			culler.onError("setting up the first pass", t);
+			return false;
+		}
+	}
 
-		byte currentMode = -1;
-		int batchStartCmd = cmdCount;
-		int batchDrawCount = 0;
+	private void addFading(SectionRenderDispatcher.RenderSection section, int infoIdx) {
+		if (fadingCount >= fadingInfos.length) {
+			fadingSections = java.util.Arrays.copyOf(fadingSections, fadingCount * 2);
+			fadingInfos = java.util.Arrays.copyOf(fadingInfos, fadingCount * 2);
+		}
+		fadingSections[fadingCount] = section;
+		fadingInfos[fadingCount++] = infoIdx;
+	}
 
-		for (int k = visCount - 1; k >= 0; k--) {
+	private void clearFading() {
+		java.util.Arrays.fill(fadingSections, 0, fadingCount, null);
+		fadingCount = 0;
+	}
+
+	/**
+	 * Writes how visible the sections fading in are now over what the reused info buffer holds. The game puts a
+	 * barrier around every write and pass, so frames still being drawn are not disturbed.
+	 */
+	private void updateFading(long nowMillis, long fadeInMillis) {
+		if (fadingCount == 0) {
+			return;
+		}
+		int first = Integer.MAX_VALUE;
+		int last = -1;
+		int kept = 0;
+		for (int i = 0; i < fadingCount; i++) {
+			SectionRenderDispatcher.RenderSection section = fadingSections[i];
+			int info = fadingInfos[i];
+			float vis = section.getVisibility(nowMillis, fadeInMillis);
+			infoStagingBuf.putFloat(info * CHUNK_INFO_BYTES + 12, vis);
+			first = Math.min(first, info);
+			last = Math.max(last, info);
+			if (vis < 1.0f) {
+				fadingSections[kept] = section;
+				fadingInfos[kept++] = info;
+			}
+		}
+		java.util.Arrays.fill(fadingSections, kept, fadingCount, null);
+		fadingCount = kept;
+		int offset = first * CHUNK_INFO_BYTES;
+		int length = (last - first + 1) * CHUNK_INFO_BYTES;
+		RenderSystem.getDevice().createCommandEncoder().writeToBuffer(
+			preparedSlices.chunkSectionInfosSlice().slice(offset, length), infoStagingBuf.slice(offset, length));
+		com.butter.metrics.TerrainGpuStats.getInstance().frameUploadBytes.addAndGet(length);
+	}
+
+	/** The prepared commands no longer hold what the CPU wrote; build and upload them again next frame. */
+	public void discardPreparedCommands() {
+		lastPreparedInputSize = -1;
+	}
+
+	/** Draws the opaque layers once more into the resumed main pass, now with the commands the visibility test wrote. */
+	public void renderOpaqueAgain(RenderPass renderPass) {
+		OpaqueDraw draw = opaqueDraw;
+		opaqueDraw = null;
+		if (draw == null) {
+			return;
+		}
+		drawingOpaqueAgain = true;
+		try {
+			renderLayers(draw.layers, draw.terrainTransform, draw.sampler, renderPass, draw.blockAtlas, draw.lightmap, draw.singlePipeline, draw.multiDrawPipeline);
+		} finally {
+			drawingOpaqueAgain = false;
+		}
+	}
+
+	/** Null when the option is off or this computer has no cores to spare. */
+	private DrawListThreads helperThreads() {
+		if (!ButterConfigManager.get().vulkanChunk.threadedDrawList) {
+			return null;
+		}
+		if (!threadsAsked) {
+			threadsAsked = true;
+			threads = DrawListThreads.createForThisComputer();
+		}
+		return threads;
+	}
+
+	private void runForRegions(DrawListThreads helpers, java.util.function.IntConsumer work) {
+		if (helpers != null) {
+			helpers.run(work, activeRegionCount);
+			return;
+		}
+		for (int r = 0; r < activeRegionCount; r++) {
+			work.accept(r);
+		}
+	}
+
+	/**
+	 * Looks at the visible sections {@code from} to {@code to - 1} and writes those to be drawn, in order, from place
+	 * {@code from} of the info buffer on. Runs on any thread: it changes nothing but its own piece.
+	 */
+	private void findSections(int piece, int from, int to) {
+		ObjectArrayList<SectionRenderDispatcher.RenderSection> sections = jobSections;
+		SmartTextureAnimationController animCtrl = SmartTextureAnimationController.getInstance();
+		com.butter.opt.visibility.occlusion.HiZOcclusion occlusion = com.butter.opt.visibility.occlusion.HiZOcclusion.getInstance();
+		boolean fogCulling = jobFogCulling;
+		boolean occluding = jobOccluding;
+		boolean gpuCulling = jobGpuCulling;
+		long nowMillis = jobNowMillis;
+		long fadeInMillis = jobFadeMillis;
+		long infos = MemoryUtil.memAddress(infoStagingBuf, 0);
+		long bounds = gpuCulling ? MemoryUtil.memAddress(sectionStagingBuf, 0) : 0L;
+		int at = from;
+		int fogTested = 0;
+		int fogHidden = 0;
+		int occTested = 0;
+		int occHidden = 0;
+		int missing = 0;
+		long prevRegionKey = Long.MIN_VALUE;
+		RenderRegion prevRegion = null;
+		for (int i = from; i < to; i++) {
+			SectionRenderDispatcher.RenderSection section = sections.get(i);
+			if (section == null) {
+				continue;
+			}
+			long sectionNode = section.getSectionNode();
+			long regionKey = RenderRegion.regionKeyForSection(sectionNode);
+			RenderRegion region;
+			if (regionKey == prevRegionKey) {
+				region = prevRegion;
+			} else {
+				region = regions.get(regionKey);
+				prevRegionKey = regionKey;
+				prevRegion = region;
+			}
+			int localIdx = RenderRegion.localIndex(sectionNode);
+			if (region == null || region.layerFlags[localIdx] == 0) {
+				SectionMesh mesh = section.getSectionMesh();
+				if (mesh != null && mesh != CompiledSectionMesh.UNCOMPILED && mesh.hasRenderableLayers()) {
+					missing = 1;
+				}
+				continue;
+			}
+			int ox = region.originX[localIdx];
+			int oy = region.originY[localIdx];
+			int oz = region.originZ[localIdx];
+			if (fogCulling) {
+				fogTested++;
+				if (com.butter.opt.visibility.FogSectionCulling.isHidden(ox, oy, oz, region.geometryBounds[localIdx])) {
+					fogHidden++;
+					continue;
+				}
+			}
+			if (occluding) {
+				occTested++;
+				if (occlusion.isOccluded(ox, oy, oz, region.geometryBounds[localIdx])) {
+					occHidden++;
+					continue;
+				}
+			}
+			int packed = i << FOUND_INDEX_SHIFT | localIdx;
+			if (animCtrl.markEntry(region.animSprites[localIdx])) {
+				packed |= FOUND_ANIMATED;
+			}
+			float vis = fadeInMillis > 0L ? section.getVisibility(nowMillis, fadeInMillis) : 1.0f;
+			if (vis < 1.0f) {
+				packed |= FOUND_FADING;
+			}
+			long info = infos + (long) at * CHUNK_INFO_BYTES;
+			MemoryUtil.memPutInt(info, ox);
+			MemoryUtil.memPutInt(info + 4L, oy);
+			MemoryUtil.memPutInt(info + 8L, oz);
+			MemoryUtil.memPutFloat(info + 12L, vis);
+			if (gpuCulling) {
+				long box = region.geometryBounds[localIdx];
+				long out = bounds + (long) at * CULL_SECTION_BYTES;
+				MemoryUtil.memPutInt(out, (int) (box & 0x3FFFFFFFL));
+				MemoryUtil.memPutInt(out + 4L, (int) (box >>> 30)); // 0 when the bounds are unknown
+				MemoryUtil.memPutInt(out + 8L, region.gpuSlot * RenderRegion.REGION_VOLUME + localIdx);
+				MemoryUtil.memPutInt(out + 12L, 0);
+			}
+			foundRegions[at] = region;
+			foundSections[at++] = packed;
+		}
+		int pc = piece * PIECE_STRIDE;
+		pieceCounts[pc] = at - from;
+		pieceCounts[pc + 1] = fogTested;
+		pieceCounts[pc + 2] = fogHidden;
+		pieceCounts[pc + 3] = occTested;
+		pieceCounts[pc + 4] = occHidden;
+		pieceCounts[pc + 5] = missing;
+	}
+
+	/** Brings one region's commands up to date, layer by layer. Runs on any thread: it changes nothing but the region. */
+	private void buildRegionCommands(RenderRegion region) {
+		region.frameLayersKept = 0;
+		region.frameLayersBuilt = 0;
+		java.util.Arrays.fill(region.frameCmds, 0);
+		VulkanBufferArena vArena = region.getVertexArena();
+		if (vArena == null || vArena.getGpuBuffer() == null) {
+			return;
+		}
+		VulkanBufferArena iArena = region.getCustomIndexArena();
+		boolean customIndices = iArena != null && iArena.getGpuBuffer() != null;
+		checkSizes(region, vArena.getTotalCapacityBytes(), iArena != null ? iArena.getTotalCapacityBytes() : 0, jobSharedQuadIndices);
+		long camKey = regionCamKey(region);
+		boolean sameSections = regionVisibleUnchanged(region);
+		for (int layerIdx = 0; layerIdx < LAYER_COUNT; layerIdx++) {
+			ChunkSectionLayer layer = LAYERS[layerIdx];
+			if (region.getSubchunkCount(layer) == 0) {
+				continue;
+			}
+			boolean reverse = layer.translucent() && jobReverseTranslucent;
+			byte flags = (byte) ((facingCullActive ? 1 : 0) | (customIndices ? 2 : 0) | (reverse ? 4 : 0));
+			int drawVersion = region.drawVersion;
+			if (regionCacheOn && sameSections
+				&& region.cacheBuild[layerIdx] >= 0L && region.cacheBuild[layerIdx] >= region.visibleSetBuild
+				&& region.cacheDrawVersion[layerIdx] == drawVersion
+				&& region.cacheSaneEpoch[layerIdx] == region.saneEpoch
+				&& region.cacheCamKey[layerIdx] == camKey
+				&& region.cacheFlags[layerIdx] == flags) {
+				region.frameLayersKept++;
+			} else {
+				region.cacheBuild[layerIdx] = -1L;
+				java.util.Arrays.fill(region.statCache[layerIdx], 0L);
+				region.batchCacheCount[layerIdx] = 0;
+				region.cmdCacheCount[layerIdx] = reverse
+					? buildReversed(region, layerIdx, customIndices)
+					: buildByIndexKind(region, layerIdx, customIndices);
+				region.cacheCamKey[layerIdx] = camKey;
+				region.cacheFlags[layerIdx] = flags;
+				region.cacheDrawVersion[layerIdx] = drawVersion;
+				region.cacheSaneEpoch[layerIdx] = region.saneEpoch;
+				region.cacheBuild[layerIdx] = buildSerial;
+				region.frameLayersBuilt++;
+			}
+			region.frameCmds[layerIdx] = region.cmdCacheCount[layerIdx];
+		}
+	}
+
+	/** Writes one region's commands at their places in the list. Runs on any thread: no two regions share a place. */
+	private void writeRegionCommands(RenderRegion region) {
+		int[] infos = region.visibleInfoIndices;
+		int infoCount = jobInfoCount;
+		for (int layerIdx = 0; layerIdx < LAYER_COUNT; layerIdx++) {
+			int count = region.frameCmds[layerIdx];
+			if (count == 0) {
+				continue;
+			}
+			int[] cmds = region.cmdCache[layerIdx];
+			long out = jobCommands + (long) region.frameCmdStart[layerIdx] * INDIRECT_CMD_BYTES;
+			for (int c = 0, p = 0; c < count; c++, p += CMD_INTS, out += INDIRECT_CMD_BYTES) {
+				int info = infos[cmds[p + 3]];
+				boolean sane = info >= 0 && info < infoCount;
+				// VkDrawIndexedIndirectCommand: index count, instances, first index, base vertex, base instance
+				MemoryUtil.memPutInt(out, sane ? cmds[p] : 0);
+				MemoryUtil.memPutInt(out + 4L, 1);
+				MemoryUtil.memPutInt(out + 8L, cmds[p + 1]);
+				MemoryUtil.memPutInt(out + 12L, cmds[p + 2]);
+				MemoryUtil.memPutInt(out + 16L, sane ? info : 0);
+				if (!sane) {
+					reportBadDraw("section place " + info + " of " + infoCount, region.getRegionKey(), Long.MIN_VALUE, layerIdx);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Commands grouped by the kind of index buffer, so layers whose order does not matter need few draw calls instead
+	 * of a new one every time the kind changes.
+	 *
+	 * @return the number of commands
+	 */
+	private int buildByIndexKind(RenderRegion region, int layerIdx, boolean customIndices) {
+		int visCount = region.visibleCount;
+		int layerBit = 1 << layerIdx;
+		int[] rec = region.facingPacked;
+		long[] stats = region.statCache[layerIdx];
+		boolean hasCustomShort = false;
+		boolean hasCustomInt = false;
+		int count = 0;
+		for (int k = 0; k < visCount; k++) {
 			int localIdx = region.visibleLocalIndices[k];
 			if ((region.layerFlags[localIdx] & layerBit) == 0) {
 				continue;
 			}
 			int slot = localIdx * LAYER_COUNT + layerIdx;
-			int idxCount = region.indexCount[slot];
-			if (idxCount <= 0) {
+			int rb = slot * RenderRegion.FACING_STRIDE;
+			int idxCount = rec[rb + RenderRegion.REC_INDEX_COUNT];
+			if (idxCount <= 0 || !isSane(region, slot)) {
 				continue;
 			}
-			if (!isSane(region, slot)) {
-				continue;
-			}
-			byte mode = region.indexMode[slot];
+			int mode = rec[rb + RenderRegion.REC_MODE];
 			if (mode != RenderRegion.INDEX_MODE_SHARED_QUAD) {
-				VulkanBufferArena customIdx = region.getCustomIndexArena();
-				if (customIdx == null || customIdx.getGpuBuffer() == null) {
-					continue;
-				}
+				hasCustomShort |= mode == RenderRegion.INDEX_MODE_CUSTOM_SHORT;
+				hasCustomInt |= mode == RenderRegion.INDEX_MODE_CUSTOM_INT;
+				continue;
 			}
-
-			if (currentMode != -1 && mode != currentMode) {
-				recordLayerBatch(layerIdx, region, batchStartCmd * INDIRECT_CMD_BYTES, batchDrawCount, currentMode);
-				batchStartCmd = cmdCount;
-				batchDrawCount = 0;
+			stats[0]++;
+			if (facingCullActive && rec[rb + RenderRegion.REC_HAS_FACING] != 0) {
+				count = addFacingGroups(region, layerIdx, localIdx, rb, count, stats);
+			} else {
+				stats[1] += idxCount / 6;
+				count = addCommand(region, layerIdx, count, idxCount, rec[rb + RenderRegion.REC_FIRST_INDEX], rec[rb + RenderRegion.REC_BASE_VERTEX], localIdx);
 			}
-			currentMode = mode;
-
-			curSectionLayers++;
-			curQuadsDrawn += idxCount / 6;
-			ensureCmdStagingCapacity(cmdCount + 1);
-			// VkDrawIndexedIndirectCommand: indexCount, instanceCount=1, firstIndex, baseVertex, baseInstance
-			cmdStagingBuf.putInt(idxCount);
-			cmdStagingBuf.putInt(1);
-			cmdStagingBuf.putInt(region.firstIndex[slot]);
-			cmdStagingBuf.putInt(region.baseVertex[slot]);
-			cmdStagingBuf.putInt(region.visibleInfoIndices[localIdx]);
-
-			cmdCount++;
-			batchDrawCount++;
 		}
-
-		if (batchDrawCount > 0) {
-			recordLayerBatch(layerIdx, region, batchStartCmd * INDIRECT_CMD_BYTES, batchDrawCount, currentMode);
+		addBatch(region, layerIdx, 0, count, RenderRegion.INDEX_MODE_SHARED_QUAD);
+		if (hasCustomShort && customIndices) {
+			count = addCustomKind(region, layerIdx, RenderRegion.INDEX_MODE_CUSTOM_SHORT, count, stats);
 		}
-		return cmdCount;
+		if (hasCustomInt && customIndices) {
+			count = addCustomKind(region, layerIdx, RenderRegion.INDEX_MODE_CUSTOM_INT, count, stats);
+		}
+		return count;
+	}
+
+	private static int addCustomKind(RenderRegion region, int layerIdx, byte kind, int count, long[] stats) {
+		int start = count;
+		int[] rec = region.facingPacked;
+		for (int k = 0; k < region.visibleCount; k++) {
+			int localIdx = region.visibleLocalIndices[k];
+			if ((region.layerFlags[localIdx] & 1 << layerIdx) == 0) {
+				continue;
+			}
+			int slot = localIdx * LAYER_COUNT + layerIdx;
+			int rb = slot * RenderRegion.FACING_STRIDE;
+			int idxCount = rec[rb + RenderRegion.REC_INDEX_COUNT];
+			if (idxCount <= 0 || rec[rb + RenderRegion.REC_MODE] != kind || !isSane(region, slot)) {
+				continue;
+			}
+			stats[0]++;
+			stats[1] += idxCount / 6;
+			count = addCommand(region, layerIdx, count, idxCount, rec[rb + RenderRegion.REC_FIRST_INDEX], rec[rb + RenderRegion.REC_BASE_VERTEX], localIdx);
+		}
+		addBatch(region, layerIdx, start, count - start, kind);
+		return count;
+	}
+
+	/** Translucent sections the other way round: their order is kept, whatever index buffer each one uses. */
+	private static int buildReversed(RenderRegion region, int layerIdx, boolean customIndices) {
+		int[] rec = region.facingPacked;
+		long[] stats = region.statCache[layerIdx];
+		int count = 0;
+		int batchStart = 0;
+		int batchKind = -1;
+		for (int k = region.visibleCount - 1; k >= 0; k--) {
+			int localIdx = region.visibleLocalIndices[k];
+			if ((region.layerFlags[localIdx] & 1 << layerIdx) == 0) {
+				continue;
+			}
+			int slot = localIdx * LAYER_COUNT + layerIdx;
+			int rb = slot * RenderRegion.FACING_STRIDE;
+			int idxCount = rec[rb + RenderRegion.REC_INDEX_COUNT];
+			int kind = rec[rb + RenderRegion.REC_MODE];
+			if (idxCount <= 0 || (kind != RenderRegion.INDEX_MODE_SHARED_QUAD && !customIndices) || !isSane(region, slot)) {
+				continue;
+			}
+			if (kind != batchKind) {
+				addBatch(region, layerIdx, batchStart, count - batchStart, batchKind);
+				batchStart = count;
+				batchKind = kind;
+			}
+			stats[0]++;
+			stats[1] += idxCount / 6;
+			count = addCommand(region, layerIdx, count, idxCount, rec[rb + RenderRegion.REC_FIRST_INDEX], rec[rb + RenderRegion.REC_BASE_VERTEX], localIdx);
+		}
+		addBatch(region, layerIdx, batchStart, count - batchStart, batchKind);
+		return count;
+	}
+
+	private static int addCommand(RenderRegion region, int layerIdx, int count, int indices, int firstIndex, int baseVertex, int localIdx) {
+		int[] cmds = region.cmdCache[layerIdx];
+		int p = count * CMD_INTS;
+		if (cmds == null || cmds.length < p + CMD_INTS) {
+			cmds = cmds == null ? new int[16 * CMD_INTS] : java.util.Arrays.copyOf(cmds, cmds.length * 2);
+			region.cmdCache[layerIdx] = cmds;
+		}
+		cmds[p] = indices;
+		cmds[p + 1] = firstIndex;
+		cmds[p + 2] = baseVertex;
+		cmds[p + 3] = localIdx;
+		return count + 1;
+	}
+
+	private static void addBatch(RenderRegion region, int layerIdx, int start, int count, int kind) {
+		if (count == 0) {
+			return;
+		}
+		int[] batches = region.batchCache[layerIdx];
+		int p = region.batchCacheCount[layerIdx]++ * 3;
+		if (batches == null || batches.length < p + 3) {
+			batches = batches == null ? new int[9] : java.util.Arrays.copyOf(batches, batches.length * 2);
+			region.batchCache[layerIdx] = batches;
+		}
+		batches[p] = start;
+		batches[p + 1] = count;
+		batches[p + 2] = kind;
 	}
 
 	// ---- Per-region command cache (opaque/cutout pass) ----
@@ -808,9 +1104,7 @@ public final class TerrainRenderRegionManager {
 
 	/** Serial of the full (non-reused) frame builds, to tell which regions were checked this build. */
 	private long buildSerial;
-	private int curInfoCount;
 	private boolean regionCacheOn;
-	private int[] infoToLocal = new int[0];
 	private long regionCacheHits;
 	private long regionCacheMisses;
 
@@ -857,99 +1151,6 @@ public final class TerrainRenderRegionManager {
 		return (cam - min + 0x80000) & 0xFFFFF;
 	}
 
-	private int replayRegionLayer(RenderRegion r, int layerIdx, int cmdCount) {
-		int[] cmds = r.cmdCache[layerIdx];
-		int n = r.cmdCacheCount[layerIdx];
-		ensureCmdStagingCapacity(cmdCount + Math.max(1, n));
-		int[] infos = r.visibleInfoIndices;
-		for (int c = 0, p = 0; c < n; c++, p += 5) {
-			cmdStagingBuf.putInt(cmds[p]);
-			cmdStagingBuf.putInt(cmds[p + 1]);
-			cmdStagingBuf.putInt(cmds[p + 2]);
-			cmdStagingBuf.putInt(cmds[p + 3]);
-			cmdStagingBuf.putInt(infos[cmds[p + 4]]);
-		}
-		int[] batches = r.batchCache[layerIdx];
-		for (int b = 0, p = 0; b < r.batchCacheCount[layerIdx]; b++, p += 3) {
-			recordLayerBatch(layerIdx, r, (cmdCount + batches[p]) * INDIRECT_CMD_BYTES, batches[p + 1], (byte) batches[p + 2]);
-		}
-		long[] st = r.statCache[layerIdx];
-		curSectionLayers += (int) st[0];
-		curQuadsDrawn += st[1];
-		curQuadsSkipped += st[2];
-		frameFacingCulled += st[3];
-		frameFacingDrawn += st[4];
-		regionCacheHits++;
-		return cmdCount + n;
-	}
-
-	private void captureRegionLayer(RenderRegion r, int layerIdx, int start, int end, int batchFrom, long camKey, byte flags,
-			int drawVersion, int saneEpoch, int sec, long qd, long qs, long fc, long fd) {
-		int n = end - start;
-		int visCount = r.visibleCount;
-		if (infoToLocal.length < Math.max(1, curInfoCount)) {
-			infoToLocal = new int[Math.max(1024, curInfoCount * 2)];
-		}
-		for (int k = 0; k < visCount; k++) {
-			int local = r.visibleLocalIndices[k];
-			int info = r.visibleInfoIndices[local];
-			if (info >= 0 && info < infoToLocal.length) {
-				infoToLocal[info] = local;
-			}
-		}
-		int[] cmds = r.cmdCache[layerIdx];
-		if (cmds == null || cmds.length < n * 5) {
-			cmds = new int[Math.max(n * 5, 40)];
-			r.cmdCache[layerIdx] = cmds;
-		}
-		for (int c = 0; c < n; c++) {
-			int at = (start + c) * INDIRECT_CMD_BYTES;
-			int p = c * 5;
-			cmds[p] = cmdStagingBuf.getInt(at);
-			cmds[p + 1] = cmdStagingBuf.getInt(at + 4);
-			cmds[p + 2] = cmdStagingBuf.getInt(at + 8);
-			cmds[p + 3] = cmdStagingBuf.getInt(at + 12);
-			int info = cmdStagingBuf.getInt(at + 16);
-			if (info < 0 || info >= infoToLocal.length) {
-				r.cacheBuild[layerIdx] = -1L; // not expected; just don't cache
-				return;
-			}
-			cmds[p + 4] = infoToLocal[info];
-		}
-		r.cmdCacheCount[layerIdx] = n;
-		BatchSlot[] arr = layerBatches[layerIdx];
-		int batchTo = layerBatchCounts[layerIdx];
-		int nb = batchTo - batchFrom;
-		int[] batches = r.batchCache[layerIdx];
-		if (batches == null || batches.length < nb * 3) {
-			batches = new int[Math.max(nb * 3, 9)];
-			r.batchCache[layerIdx] = batches;
-		}
-		for (int b = 0; b < nb; b++) {
-			BatchSlot s = arr[batchFrom + b];
-			if (s.region != r) {
-				r.cacheBuild[layerIdx] = -1L;
-				return;
-			}
-			batches[b * 3] = s.cmdOffsetBytes / INDIRECT_CMD_BYTES - start;
-			batches[b * 3 + 1] = s.drawCount;
-			batches[b * 3 + 2] = s.indexMode;
-		}
-		r.batchCacheCount[layerIdx] = nb;
-		long[] st = r.statCache[layerIdx];
-		st[0] = curSectionLayers - sec;
-		st[1] = curQuadsDrawn - qd;
-		st[2] = curQuadsSkipped - qs;
-		st[3] = frameFacingCulled - fc;
-		st[4] = frameFacingDrawn - fd;
-		r.cacheCamKey[layerIdx] = camKey;
-		r.cacheFlags[layerIdx] = flags;
-		r.cacheDrawVersion[layerIdx] = drawVersion;
-		r.cacheSaneEpoch[layerIdx] = saneEpoch;
-		r.cacheBuild[layerIdx] = buildSerial;
-		regionCacheMisses++;
-	}
-
 	public long takeRegionCacheHits() {
 		long h = regionCacheHits;
 		regionCacheHits = 0L;
@@ -987,25 +1188,20 @@ public final class TerrainRenderRegionManager {
 	}
 
 	/**
-	 * Emits the facing groups of one shared-quad section layer that can face the camera, merging
+	 * Adds the facing groups of one shared-quad section layer that can face the camera, merging
 	 * adjacent ones into a single command. The camera is known to lie within its block, so a group
 	 * is dropped only when every face in it is behind the camera wherever it is in that block.
 	 *
-	 * @return the number of commands written
+	 * @return the number of commands so far
 	 */
-	private int emitFacingGroups(RenderRegion region, int localIdx, int slot, int cmdCount) {
+	private int addFacingGroups(RenderRegion region, int layerIdx, int localIdx, int pb, int count, long[] stats) {
 		int[] packed = region.facingPacked;
-		int pb = slot * RenderRegion.FACING_STRIDE;
 		int mask = packed[pb + RenderRegion.FACING_MASK_AT];
-		int ox = region.originX[localIdx];
-		int oy = region.originY[localIdx];
-		int oz = region.originZ[localIdx];
-		int info = region.visibleInfoIndices[localIdx];
 		int baseVertex = packed[pb + RenderRegion.REC_BASE_VERTEX];
 		// Which groups face the camera, worked out once per section: same tests vanilla-side culling relies on (camera within its block).
-		int rx = camBlockX - ox;
-		int ry = camBlockY - oy;
-		int rz = camBlockZ - oz;
+		int rx = camBlockX - region.originX[localIdx];
+		int ry = camBlockY - region.originY[localIdx];
+		int rz = camBlockZ - region.originZ[localIdx];
 		int pp = pb + RenderRegion.FACING_PLANES_AT;
 		int visible = 1 << QuadFacingSorter.UNASSIGNED;
 		if (ry < Float.intBitsToFloat(packed[pp])) visible |= 1 << 1;
@@ -1015,11 +1211,11 @@ public final class TerrainRenderRegionManager {
 		if (rx < Float.intBitsToFloat(packed[pp + 4])) visible |= 1 << 5;
 		if (rx + 1 > Float.intBitsToFloat(packed[pp + 5])) visible |= 1 << 6;
 
-		int written = 0;
 		int quadCursor = 0;
 		int runStart = -1;
 		int runQuads = 0;
-		long culled = 0L;
+		int culled = 0;
+		// Shared quad index buffer: quad q uses indices [6q, 6q + 6), vertices offset by baseVertex.
 		for (int g = 0; g < QuadFacingSorter.GROUP_COUNT; g++) {
 			if ((mask & (1 << g)) == 0) {
 				continue;
@@ -1033,8 +1229,7 @@ public final class TerrainRenderRegionManager {
 			} else {
 				culled += quads;
 				if (runStart >= 0) {
-					writeQuadRange(runStart, runQuads, baseVertex, info, cmdCount + written);
-					written++;
+					count = addCommand(region, layerIdx, count, runQuads * 6, runStart * 6, baseVertex, localIdx);
 					runStart = -1;
 					runQuads = 0;
 				}
@@ -1042,24 +1237,12 @@ public final class TerrainRenderRegionManager {
 			quadCursor += quads;
 		}
 		if (runStart >= 0) {
-			writeQuadRange(runStart, runQuads, baseVertex, info, cmdCount + written);
-			written++;
+			count = addCommand(region, layerIdx, count, runQuads * 6, runStart * 6, baseVertex, localIdx);
 		}
-		frameFacingCulled += culled;
-		frameFacingDrawn += quadCursor - culled;
-		curQuadsSkipped += culled;
-		curQuadsDrawn += quadCursor - culled;
-		return written;
-	}
-
-	private void writeQuadRange(int firstQuad, int quads, int baseVertex, int info, int cmdIndex) {
-		ensureCmdStagingCapacity(cmdIndex + 1);
-		// Shared quad index buffer: quad q uses indices [6q, 6q + 6), vertices offset by baseVertex.
-		cmdStagingBuf.putInt(quads * 6);
-		cmdStagingBuf.putInt(1);
-		cmdStagingBuf.putInt(firstQuad * 6);
-		cmdStagingBuf.putInt(baseVertex);
-		cmdStagingBuf.putInt(info);
+		stats[1] += quadCursor - culled;
+		stats[2] += culled;
+		stats[3] += quadCursor - culled;
+		return count;
 	}
 
 	public long getFacingQuadsCulled() {
@@ -1070,34 +1253,31 @@ public final class TerrainRenderRegionManager {
 		return facingQuadsDrawn.get();
 	}
 
-	private int sanityVertexCap;
-	private int sanityIndexCap;
-	private int sanitySharedQuad;
 	private static final java.util.concurrent.atomic.AtomicLong BAD_DRAWS = new java.util.concurrent.atomic.AtomicLong();
 
-	private void beginSanityRegion(RenderRegion region) {
-		VulkanBufferArena v = region.getVertexArena();
-		VulkanBufferArena i = region.getCustomIndexArena();
-		sanityVertexCap = v != null ? v.getTotalCapacityBytes() : 0;
-		sanityIndexCap = i != null ? i.getTotalCapacityBytes() : 0;
-		sanitySharedQuad = SharedQuadIndexBuffer.getInstance().getCapacityIndices();
-		if (region.saneVertexCap != sanityVertexCap || region.saneIndexCap != sanityIndexCap || region.saneSharedQuad != sanitySharedQuad) {
-			region.saneVertexCap = sanityVertexCap;
-			region.saneIndexCap = sanityIndexCap;
-			region.saneSharedQuad = sanitySharedQuad;
+	private static void checkSizes(RenderRegion region, int vertexCap, int indexCap, int sharedQuad) {
+		if (region.saneVertexCap != vertexCap || region.saneIndexCap != indexCap || region.saneSharedQuad != sharedQuad) {
+			region.saneVertexCap = vertexCap;
+			region.saneIndexCap = indexCap;
+			region.saneSharedQuad = sharedQuad;
 			region.saneEpoch = region.saneEpoch == Integer.MAX_VALUE ? 1 : region.saneEpoch + 1;
 		}
 	}
 
-	/** Skips (and reports) a draw that would read outside its buffers on the GPU. */
-	private boolean isSane(RenderRegion region, int slot) {
-		if (region.isDrawSlotSane(slot, sanityVertexCap, sanityIndexCap, sanitySharedQuad)) {
+	/** Skips (and reports) a draw that would read outside its buffers on the GPU; checked again when it or they change. */
+	private static boolean isSane(RenderRegion region, int slot) {
+		int at = slot * RenderRegion.FACING_STRIDE + RenderRegion.REC_SANE_EPOCH;
+		if (region.facingPacked[at] == region.saneEpoch) {
+			return true;
+		}
+		if (region.isDrawSlotSane(slot, region.saneVertexCap, region.saneIndexCap, region.saneSharedQuad)) {
+			region.facingPacked[at] = region.saneEpoch;
 			return true;
 		}
 		reportBadDraw(String.format(java.util.Locale.ROOT,
 			"draw out of bounds: %d indices from %d (mode %d), %d vertices from %d; arenas %d / %d bytes, shared quads %d",
 			region.indexCount[slot], region.firstIndex[slot], region.indexMode[slot], region.vertexCount[slot],
-			region.baseVertex[slot], sanityVertexCap, sanityIndexCap, sanitySharedQuad),
+			region.baseVertex[slot], region.saneVertexCap, region.saneIndexCap, region.saneSharedQuad),
 			region.getRegionKey(), Long.MIN_VALUE, slot % RenderRegion.LAYER_COUNT);
 		return false;
 	}
@@ -1109,46 +1289,6 @@ public final class TerrainRenderRegionManager {
 			ButterClientMod.LOGGER.warn("[Butter] Skipped terrain draw #{} ({}): region {}, section {}, layer {}.",
 				n, what, regionKey, sectionNode == Long.MIN_VALUE ? "?" : String.valueOf(sectionNode), layerIdx);
 		}
-	}
-
-	private int emitCustomModePass(
-		RenderRegion region,
-		int layerIdx,
-		byte layerBit,
-		int visCount,
-		byte targetMode,
-		int cmdCount
-	) {
-		int start = cmdCount;
-		int draws = 0;
-		for (int k = 0; k < visCount; k++) {
-			int localIdx = region.visibleLocalIndices[k];
-			if ((region.layerFlags[localIdx] & layerBit) == 0) {
-				continue;
-			}
-			int slot = localIdx * LAYER_COUNT + layerIdx;
-			int idxCount = region.indexCount[slot];
-			if (idxCount <= 0 || region.indexMode[slot] != targetMode) {
-				continue;
-			}
-			if (!isSane(region, slot)) {
-				continue;
-			}
-			curSectionLayers++;
-			curQuadsDrawn += idxCount / 6;
-			ensureCmdStagingCapacity(cmdCount + 1);
-			cmdStagingBuf.putInt(idxCount);
-			cmdStagingBuf.putInt(1);
-			cmdStagingBuf.putInt(region.firstIndex[slot]);
-			cmdStagingBuf.putInt(region.baseVertex[slot]);
-			cmdStagingBuf.putInt(region.visibleInfoIndices[localIdx]);
-			cmdCount++;
-			draws++;
-		}
-		if (draws > 0) {
-			recordLayerBatch(layerIdx, region, start * INDIRECT_CMD_BYTES, draws, targetMode);
-		}
-		return cmdCount;
 	}
 
 	private void recordLayerBatch(
@@ -1234,7 +1374,10 @@ public final class TerrainRenderRegionManager {
 
 			GpuBuffer cmdBuffer = preparedSlices.commandBuffer();
 			ButterVulkanApi api = ButterVulkanApi.getInstance();
-			boolean dispatchPhases = api.hasActivePhaseListeners();
+			boolean dispatchPhases = api.hasActivePhaseListeners() && !drawingOpaqueAgain;
+			if (!drawingOpaqueAgain && layers.length > 0 && !layers[0].translucent()) {
+				opaqueDraw = new OpaqueDraw(layers, terrainTransformUBO, sampler, blockAtlas, lightmap, singlePipelineOverride, multiDrawPipelineOverride);
+			}
 			VulkanFrameContext phaseCtx = dispatchPhases ? buildFrameContext() : null;
 
 			long drawnRegions = 0L;
@@ -1341,6 +1484,10 @@ public final class TerrainRenderRegionManager {
 				}
 			}
 
+			if (drawingOpaqueAgain) {
+				com.butter.metrics.TerrainGpuStats.getInstance().multiDrawCalls.addAndGet(emittedBatches);
+				return true;
+			}
 			ButterDiagnostics.getInstance().recordButterTerrainDispatch(
 				drawnRegions,
 				emittedBatches,
@@ -1391,29 +1538,22 @@ public final class TerrainRenderRegionManager {
 		activeAnimatedSections[activeAnimatedSectionCount++] = sectionNode;
 	}
 
-	private void ensureInfoStagingCapacity(int sectionCount) {
-		int needed = sectionCount * CHUNK_INFO_BYTES;
-		if (infoStagingBuf.capacity() < needed) {
-			int nextCap = Math.max(needed, infoStagingBuf.capacity() * 2);
-			// Keep what was already written: callers grow the buffer midway through a frame.
-			ByteBuffer grown = ByteBuffer.allocateDirect(nextCap).order(ByteOrder.LITTLE_ENDIAN);
-			infoStagingBuf.flip();
-			grown.put(infoStagingBuf);
-			infoStagingBuf = grown;
+	/** Room for every visible section; nothing written before is kept. */
+	private void ensureStagingCapacity(int sectionCount, boolean gpuCulling) {
+		int room = Math.max(1, sectionCount);
+		if (infoStagingBuf.capacity() < room * CHUNK_INFO_BYTES) {
+			infoStagingBuf = ByteBuffer.allocateDirect(Math.max(room * CHUNK_INFO_BYTES, infoStagingBuf.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
 		}
-	}
-
-	private void ensureCmdStagingCapacity(int drawCount) {
-		int needed = drawCount * INDIRECT_CMD_BYTES;
-		if (cmdStagingBuf.capacity() < needed) {
-			int nextCap = Math.max(needed, cmdStagingBuf.capacity() * 2);
-			// Keep the commands already written. Dropping them (as before) left the GPU reading the
-			// unwritten tail of the indirect buffer: garbage counts of billions of indices or instances,
-			// a draw that never ends, so the GPU hung until the driver reset it.
-			ByteBuffer grown = ByteBuffer.allocateDirect(nextCap).order(ByteOrder.LITTLE_ENDIAN);
-			cmdStagingBuf.flip();
-			grown.put(cmdStagingBuf);
-			cmdStagingBuf = grown;
+		if (gpuCulling && sectionStagingBuf.capacity() < room * CULL_SECTION_BYTES) {
+			sectionStagingBuf = ByteBuffer.allocateDirect(Math.max(room * CULL_SECTION_BYTES, sectionStagingBuf.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
+		}
+		infoStagingBuf.clear();
+		sectionStagingBuf.clear();
+		cmdStagingBuf.clear();
+		if (foundSections.length < room) {
+			int size = Math.max(room, foundSections.length * 2);
+			foundSections = new int[size];
+			foundRegions = new RenderRegion[size];
 		}
 	}
 
@@ -1503,6 +1643,7 @@ public final class TerrainRenderRegionManager {
 	public void reset() {
 		releaseRegionData();
 		com.butter.opt.visibility.occlusion.HiZOcclusion.getInstance().reset();
+		GpuOcclusionCuller.getInstance().reset();
 		ButterVulkanApi.getInstance().notifyAllSectionsCleared();
 		AuxTerrainPassRenderer.getInstance().reset();
 		fallbackTripped.set(false);
@@ -1517,12 +1658,15 @@ public final class TerrainRenderRegionManager {
 				}
 			}
 			regions.clear();
+			regionSlots.clear();
 		}
 		for (int i = 0; i < activeRegionCount; i++) {
 			activeRegions[i] = null;
 		}
 		activeRegionCount = 0;
 		activeAnimatedSectionCount = 0;
+		clearFading();
+		java.util.Arrays.fill(foundRegions, null);
 		for (int l = 0; l < LAYER_COUNT; l++) {
 			layerBatchCounts[l] = 0;
 			BatchSlot[] arr = layerBatches[l];
@@ -1549,6 +1693,11 @@ public final class TerrainRenderRegionManager {
 				error
 			);
 		}
+	}
+
+	/** Arguments of the frame's opaque draw, to repeat it for the second pass. */
+	private record OpaqueDraw(ChunkSectionLayer[] layers, GpuBufferSlice terrainTransform, GpuSampler sampler, GpuTextureView blockAtlas,
+			GpuTextureView lightmap, RenderPipeline singlePipeline, RenderPipeline multiDrawPipeline) {
 	}
 
 	private static final class BatchSlot {

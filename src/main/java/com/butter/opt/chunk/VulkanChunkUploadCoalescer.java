@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -53,11 +54,20 @@ public final class VulkanChunkUploadCoalescer {
 	private static final ChunkSectionLayer[] ALL_LAYERS = ChunkSectionLayer.values();
 	private static final VulkanChunkUploadCoalescer INSTANCE = new VulkanChunkUploadCoalescer();
 
+	/**
+	 * What build threads hand over, in order: {@link StagedUpload}s and removed sections as {@link Long}s.
+	 * No lock on purpose: a build thread stopped by the system while holding one would hold up the frame.
+	 */
+	private final ConcurrentLinkedQueue<Object> incoming = new ConcurrentLinkedQueue<>();
+	/** Guards the pending sets below; build threads never take it. */
 	private final Object lock = new Object();
 	private final Long2ObjectOpenHashMap<RegionPendingBatch> pendingByRegion = new Long2ObjectOpenHashMap<>(64);
 	private final LongOpenHashSet pendingRemovals = new LongOpenHashSet(64);
-	/** Bytes copied into region arenas per frame at most; the rest waits, nearest regions first. */
+	/** Bytes copied into region arenas per frame at most, whatever the time budget says: it all goes through staging memory. */
 	private static final long UPLOAD_BUDGET_BYTES = 32L * 1024L * 1024L;
+	/** Part of a usual frame that uploading may add, and its lower limit. */
+	private static final double UPLOAD_FRAME_SHARE = 0.25;
+	private static final long MIN_UPLOAD_NANOS = 1_000_000L;
 	private long deferredRegionPasses = 0L;
 	/** Render thread: the mesh whose geometry each section currently holds in its region. */
 	private final Long2ObjectOpenHashMap<CompiledSectionMesh> uploadedMeshByNode = new Long2ObjectOpenHashMap<>(4096);
@@ -132,7 +142,8 @@ public final class VulkanChunkUploadCoalescer {
 				hasCustomIndex,
 				customIndexType,
 				compiledLayerMask(compiledMesh),
-				indexBuffer != null
+				indexBuffer != null,
+				false
 			);
 			copiedVertex = null;
 			copiedIndex = null;
@@ -145,17 +156,8 @@ public final class VulkanChunkUploadCoalescer {
 				upload.materialIds = null;
 			}
 
-			long regionKey = RenderRegion.regionKeyForSection(sectionNode);
-			synchronized (lock) {
-				pendingRemovals.remove(sectionNode);
-				RegionPendingBatch batch = pendingByRegion.get(regionKey);
-				if (batch == null) {
-					batch = new RegionPendingBatch(regionKey);
-					pendingByRegion.put(regionKey, batch);
-				}
-				batch.putFullUpload(upload);
-				hasPendingUploads = true;
-			}
+			incoming.add(upload);
+			hasPendingUploads = true;
 		} catch (Throwable t) {
 			MemoryUtil.memFree(copiedVertex);
 			MemoryUtil.memFree(copiedIndex);
@@ -193,23 +195,13 @@ public final class VulkanChunkUploadCoalescer {
 				true,
 				customIndexType != null ? customIndexType : IndexType.SHORT,
 				compiledLayerMask(compiledMesh),
+				true,
 				true
 			);
 			copiedIndex = null;
 
-			long regionKey = RenderRegion.regionKeyForSection(sectionNode);
-			synchronized (lock) {
-				RegionPendingBatch batch = pendingByRegion.get(regionKey);
-				if (batch == null) {
-					batch = new RegionPendingBatch(regionKey);
-					pendingByRegion.put(regionKey, batch);
-				}
-				StagedUpload orphan = batch.putResort(upload);
-				if (orphan != null) {
-					pendingOrphanCallbacks.add(orphan::runCallbacks);
-				}
-				hasPendingUploads = true;
-			}
+			incoming.add(upload);
+			hasPendingUploads = true;
 			ButterDiagnostics.getInstance().recordTranslucentIndexUpload();
 		} catch (Throwable t) {
 			MemoryUtil.memFree(copiedIndex);
@@ -222,9 +214,32 @@ public final class VulkanChunkUploadCoalescer {
 	 * its region arena segments on the next flush.
 	 */
 	public void stageSubchunkRemoval(long sectionNode) {
-		try {
-			long regionKey = RenderRegion.regionKeyForSection(sectionNode);
-			synchronized (lock) {
+		incoming.add(sectionNode);
+		hasPendingUploads = true;
+	}
+
+	/** Sorts what the build threads handed over into the pending sets, in the order it came (holding the lock). */
+	private void takeIncoming() {
+		for (Object next = incoming.poll(); next != null; next = incoming.poll()) {
+			if (next instanceof StagedUpload upload) {
+				long regionKey = RenderRegion.regionKeyForSection(upload.sectionNode);
+				RegionPendingBatch batch = pendingByRegion.get(regionKey);
+				if (batch == null) {
+					batch = new RegionPendingBatch(regionKey);
+					pendingByRegion.put(regionKey, batch);
+				}
+				if (upload.resort) {
+					StagedUpload orphan = batch.putResort(upload);
+					if (orphan != null) {
+						pendingOrphanCallbacks.add(orphan::runCallbacks);
+					}
+				} else {
+					pendingRemovals.remove(upload.sectionNode);
+					batch.putFullUpload(upload);
+				}
+			} else {
+				long sectionNode = (Long) next;
+				long regionKey = RenderRegion.regionKeyForSection(sectionNode);
 				RegionPendingBatch batch = pendingByRegion.get(regionKey);
 				if (batch != null) {
 					batch.removeSection(sectionNode);
@@ -233,10 +248,7 @@ public final class VulkanChunkUploadCoalescer {
 					}
 				}
 				pendingRemovals.add(sectionNode);
-				hasPendingUploads = true;
 			}
-		} catch (Throwable t) {
-			tripFallback("stageSubchunkRemoval", t);
 		}
 	}
 
@@ -300,6 +312,9 @@ public final class VulkanChunkUploadCoalescer {
 			drainRemovals.clear();
 			drainCallbacks.clear();
 			synchronized (lock) {
+				// Before emptying the queue: whatever comes in after this is seen next frame.
+				hasPendingUploads = false;
+				takeIncoming();
 				for (RegionPendingBatch batch : pendingByRegion.values()) {
 					if (batch != null && !batch.isEmpty()) {
 						drainList.add(batch);
@@ -323,7 +338,6 @@ public final class VulkanChunkUploadCoalescer {
 				}
 				drainCallbacks.addAll(pendingOrphanCallbacks);
 				pendingOrphanCallbacks.clear();
-				hasPendingUploads = false;
 			}
 
 			TerrainRenderRegionManager regionManager = TerrainRenderRegionManager.getInstance();
@@ -362,9 +376,7 @@ public final class VulkanChunkUploadCoalescer {
 					if (layerMap.isEmpty()) {
 						continue;
 					}
-					touchedLayers[l] = true;
 					for (StagedUpload up : layerMap.values()) {
-						subchunkUploads++;
 						if (!up.hasCustomIndex && up.drawIndexCount > maxSharedQuadIndices) {
 							maxSharedQuadIndices = up.drawIndexCount;
 						}
@@ -378,7 +390,14 @@ public final class VulkanChunkUploadCoalescer {
 			}
 
 			ButterVulkanApi geometryApi = ButterVulkanApi.getInstance();
-			for (int i = 0, n = drainList.size(); i < n; i++) {
+			long uploadStart = System.nanoTime();
+			long budget = uploadBudgetNanos();
+			// The list gets shorter when the time is up.
+			for (int i = 0; i < drainList.size(); i++) {
+				if (i > 0 && System.nanoTime() - uploadStart > budget) {
+					deferFrom(i);
+					break;
+				}
 				RegionPendingBatch batch = drainList.get(i);
 				RenderRegion region = regionManager.getOrCreateRegion(batch.regionKey);
 				for (int l = 0; l < LAYER_COUNT; l++) {
@@ -387,7 +406,9 @@ public final class VulkanChunkUploadCoalescer {
 						continue;
 					}
 					ChunkSectionLayer layer = ALL_LAYERS[l];
+					touchedLayers[l] = true;
 					for (StagedUpload up : layerMap.values()) {
+						subchunkUploads++;
 						if (isStale(up)) {
 							// Sorted indices of a mesh that is no longer in the region, or a mesh closed
 							// since it was staged: uploading it would corrupt or resurrect geometry.
@@ -432,13 +453,13 @@ public final class VulkanChunkUploadCoalescer {
 			// full memory barrier after every buffer write and copy, so a move that reads a segment this
 			// encoder just wrote sees the new data.
 			RegionBufferPool.getInstance().runBudgetedDefragment(encoder, DEFRAG_BUDGET_NANOS);
-			encoder.submit();
+			// Goes out with the frame's own submit: an extra one would wait for the GPU.
 
 			lastCoalescedClusterCount = drainList.size();
 			lastCoalescedSubchunkCount = subchunkUploads;
 			drainList.clear();
 			regionManager.notifyRegionsUploaded();
-			// Geometry is submitted: now let vanilla flag the layers uploaded and swap meshes in.
+			// Geometry is recorded ahead of any draw: now let vanilla flag the layers uploaded and swap meshes in.
 			runDrainCallbacks();
 
 			if (regionManager.isPhaseDispatchActive()
@@ -496,9 +517,25 @@ public final class VulkanChunkUploadCoalescer {
 				break;
 			}
 		}
-		if (keep >= drainList.size()) {
-			return;
+		if (keep < drainList.size()) {
+			deferFrom(keep);
 		}
+	}
+
+	/**
+	 * Time this frame may spend uploading: a quarter of a usual frame, so a burst of finished meshes (many reused
+	 * at once, a reload) is spread over a few frames instead of holding one up. At least one region goes per frame.
+	 */
+	private static long uploadBudgetNanos() {
+		FramePacingBudget pacing = FramePacingBudget.getInstance();
+		long most = pacing.getMaxMeshUploadNanos();
+		return pacing.isEnabled()
+			? Math.clamp((long) (pacing.getSmoothedFrameMs() * 1_000_000.0 * UPLOAD_FRAME_SHARE), MIN_UPLOAD_NANOS, most)
+			: most;
+	}
+
+	/** Puts the regions from this place in the list on back in the pending set, for the next frame. */
+	private void deferFrom(int keep) {
 		synchronized (lock) {
 			for (int i = drainList.size() - 1; i >= keep; i--) {
 				RegionPendingBatch deferred = drainList.remove(i);
@@ -550,6 +587,8 @@ public final class VulkanChunkUploadCoalescer {
 	 */
 	public void dropPending() {
 		synchronized (lock) {
+			hasPendingUploads = false;
+			takeIncoming();
 			for (RegionPendingBatch batch : pendingByRegion.values()) {
 				if (batch != null) {
 					batch.freeAll(null);
@@ -558,7 +597,6 @@ public final class VulkanChunkUploadCoalescer {
 			pendingByRegion.clear();
 			pendingRemovals.clear();
 			pendingOrphanCallbacks.clear();
-			hasPendingUploads = false;
 		}
 		drainList.clear();
 		drainRemovals.clear();
@@ -833,6 +871,8 @@ public final class VulkanChunkUploadCoalescer {
 		private IndexType customIndexType;
 		/** Vanilla runs the index callback only when it received an index buffer. */
 		private boolean hasIndexCallback;
+		/** New order of the quads of a mesh already uploaded, without vertices. */
+		private final boolean resort;
 		/** Quad groups by facing for opaque/cutout layers, or null (drawn as one range). */
 		private com.butter.opt.chunk.mesh.QuadFacingSorter.Groups facing;
 		/** Per-quad material IDs for shader backends, or null. */
@@ -849,8 +889,10 @@ public final class VulkanChunkUploadCoalescer {
 			boolean hasCustomIndex,
 			IndexType customIndexType,
 			byte compiledLayerMask,
-			boolean hasIndexCallback
+			boolean hasIndexCallback,
+			boolean resort
 		) {
+			this.resort = resort;
 			this.section = section;
 			this.mesh = mesh;
 			this.layer = layer;

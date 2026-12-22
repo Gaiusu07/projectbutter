@@ -2,6 +2,7 @@ package com.butter.mixin.chunk;
 
 import com.butter.core.ButterClientMod;
 import com.butter.metrics.ButterDiagnostics;
+import com.butter.opt.chunk.cache.SectionMeshCache;
 import com.butter.opt.chunk.mesh.ButterTerrainMesher;
 import com.butter.opt.chunk.mesh.QuadFacingSorter;
 import com.mojang.blaze3d.vertex.VertexSorting;
@@ -74,9 +75,14 @@ public class SectionCompilerMixin {
 					blockColors
 				);
 				if (butterResults != null) {
-					QuadFacingSorter.applyToResults(butterResults);
-					com.butter.opt.visibility.occlusion.SectionGeometryBounds.compute(butterResults);
+					SectionMeshCache cache = SectionMeshCache.getInstance();
+					if (!cache.isReused()) {
+						QuadFacingSorter.applyToResults(butterResults);
+						com.butter.opt.visibility.occlusion.SectionGeometryBounds.compute(butterResults);
+						cache.keepSortedLayer(butterResults);
+					}
 					com.butter.opt.chunk.vertex.CompactTerrainCodec.encodeResults(butterResults);
+					cache.finish(butterResults);
 					BUTTER_ACTIVE_REPLACEMENT.set(Boolean.TRUE);
 					cir.setReturnValue(butterResults);
 					return;

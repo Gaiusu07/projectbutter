@@ -1,0 +1,50 @@
+#version 450
+// Depth pyramid of the first pass, in one dispatch. Level 0 is WIDTH x HEIGHT whatever the screen size; each level
+// above halves it. Every texel holds the farthest depth it covers (reversed-Z: the minimum).
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0) uniform sampler2D DepthSampler;
+layout(std430, binding = 1) writeonly buffer Pyramid { float pyramid[]; };
+
+shared float block[256];
+
+float farthestIn(ivec2 texel) {
+    ivec2 size = textureSize(DepthSampler, 0);
+    ivec2 outSize = ivec2(WIDTH, HEIGHT);
+    ivec2 from = texel * size / outSize;
+    ivec2 to = min(((texel + 1) * size + outSize - 1) / outSize, size);
+    vec2 texelSize = 1.0 / vec2(size);
+    vec4 farthest = vec4(1.0);
+    // Four texels at a time; an odd side takes in a neighbour, which only makes the result farther (safer).
+    for (int y = from.y; y < to.y; y += 2) {
+        for (int x = from.x; x < to.x; x += 2) {
+            farthest = min(farthest, textureGather(DepthSampler, vec2(x + 1, y + 1) * texelSize));
+        }
+    }
+    return min(min(farthest.x, farthest.y), min(farthest.z, farthest.w));
+}
+
+void main() {
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    int at = local.y * 16 + local.x;
+    float depth = farthestIn(texel);
+    block[at] = depth;
+    pyramid[texel.y * WIDTH + texel.x] = depth;
+    int offset = WIDTH * HEIGHT;
+    int levelWidth = WIDTH >> 1;
+    int levelHeight = HEIGHT >> 1;
+    for (int level = 1; level < LEVELS; level++) {
+        memoryBarrierShared();
+        barrier();
+        int span = 1 << level;
+        int half_ = span >> 1;
+        if ((local.x & (span - 1)) == 0 && (local.y & (span - 1)) == 0) {
+            depth = min(min(block[at], block[at + half_]), min(block[at + half_ * 16], block[at + half_ * 17]));
+            block[at] = depth;
+            pyramid[offset + (texel.y >> level) * levelWidth + (texel.x >> level)] = depth;
+        }
+        offset += levelWidth * levelHeight;
+        levelWidth >>= 1;
+        levelHeight >>= 1;
+    }
+}

@@ -45,6 +45,8 @@ public final class RenderRegion {
 	private final double centerBlockY;
 	private final double centerBlockZ;
 	private final int vertexStrideBytes;
+	/** Small number unique among live regions; indexes per-section data kept on the GPU. */
+	public final int gpuSlot;
 
 	// Contiguous flat section metadata (indexed 0..255 by localIndex(sectionNode))
 	public final long[] sectionNodes = new long[REGION_VOLUME];
@@ -113,7 +115,8 @@ public final class RenderRegion {
 	public volatile float facingPlaneMin = 0f;
 	public volatile float facingPlaneMax = 16f;
 	public long visibleSetBuild = -1L;
-	// Command cache of the opaque/cutout pass, per layer, owned by the render thread (TerrainRenderRegionManager).
+	// Command cache per layer, owned by whichever thread builds this region's part of the list (TerrainRenderRegionManager).
+	/** Four numbers per command: index count, first index, base vertex, and the section's local index. */
 	public final int[][] cmdCache = new int[LAYER_COUNT][];
 	public final int[] cmdCacheCount = new int[LAYER_COUNT];
 	public final int[][] batchCache = new int[LAYER_COUNT][];
@@ -128,6 +131,11 @@ public final class RenderRegion {
 	public int prevVisibleCount = -1;
 	public long visibleCheckedBuild = -1L;
 	public boolean visibleSame;
+	/** This list's commands per layer, where they start in the whole list, and how many layers came from the cache or not. */
+	public final int[] frameCmds = new int[LAYER_COUNT];
+	public final int[] frameCmdStart = new int[LAYER_COUNT];
+	public int frameLayersKept;
+	public int frameLayersBuilt;
 
 	private final VulkanBufferArena.Segment[] vertexSegments = new VulkanBufferArena.Segment[REGION_VOLUME * LAYER_COUNT];
 	private final VulkanBufferArena.Segment[] indexSegments = new VulkanBufferArena.Segment[REGION_VOLUME * LAYER_COUNT];
@@ -141,8 +149,9 @@ public final class RenderRegion {
 	private VulkanBufferArena vertexArena;
 	private VulkanBufferArena customIndexArena;
 
-	public RenderRegion(long regionKey) {
+	public RenderRegion(long regionKey, int gpuSlot) {
 		this.regionKey = regionKey;
+		this.gpuSlot = gpuSlot;
 		this.regionX = SectionPos.x(regionKey);
 		this.regionY = SectionPos.y(regionKey);
 		this.regionZ = SectionPos.z(regionKey);
@@ -236,9 +245,13 @@ public final class RenderRegion {
 
 		if (hasCustomIndexBuffer && indexPayload != null && indexPayload.remaining() > 0 && customIndexType != null) {
 			long maxIdx = maxIndex(indexPayload, customIndexType);
+			if (maxIdx >= vertexCount[slot] && vertexPayload == null) {
+				// A sort of the mesh before this one, arriving late: the order this mesh came with stays.
+				return;
+			}
 			if (maxIdx >= vertexCount[slot]) {
-				// Indices past the section's vertices (a sort for another mesh): drawing them reads
-				// outside the section on the GPU, so the layer is dropped until its next rebuild.
+				// Indices past the section's vertices: drawing them reads outside the section on the GPU,
+				// so the layer is dropped until its next rebuild.
 				com.butter.opt.chunk.region.TerrainRenderRegionManager.reportBadDraw(
 					"index " + maxIdx + " past " + vertexCount[slot] + " vertices", regionKey, sectionNode, layerIdx);
 				clearSectionLayerSlotLocked(localIdx, layerIdx);

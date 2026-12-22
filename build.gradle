@@ -27,6 +27,15 @@ loom {
 	}
 }
 
+// Checks that run the game: ./gradlew runClientGameTest. Not part of the jar.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "butter-test"
+		enableGameTests = false
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"

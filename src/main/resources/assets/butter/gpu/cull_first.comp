@@ -1,0 +1,15 @@
+#version 450
+// First pass: each opaque draw command keeps its instance only if its section was visible last frame.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Commands { uint commands[]; };
+layout(std430, binding = 1) readonly buffer Sections { uvec4 sections[]; };
+layout(std430, binding = 2) readonly buffer History { uint history[]; };
+layout(push_constant) uniform Push { uint opaqueCommands; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= opaqueCommands) {
+        return;
+    }
+    commands[i * 5u + 1u] = history[sections[commands[i * 5u + 4u]].z];
+}

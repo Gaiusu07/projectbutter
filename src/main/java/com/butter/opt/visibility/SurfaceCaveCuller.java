@@ -51,9 +51,14 @@ public final class SurfaceCaveCuller {
 	/** Time allowed per cull pass for computing missing floors; the rest waits (counted as open). */
 	private static final long RECOMPUTE_BUDGET_NANOS = 400_000L;
 	private static final int MIN_RECOMPUTES_PER_CALL = 2;
+	/** Area results are rebuilt from the chunk floors this often, so {@link #ENTRY_TTL_NANOS} still reaches them. */
+	private static final long AREA_TTL_NANOS = 10_000_000_000L;
 
 	private final Long2IntOpenHashMap chunkFloor = new Long2IntOpenHashMap(2048);
 	private final Long2LongOpenHashMap chunkStamp = new Long2LongOpenHashMap(2048);
+	/** {@link #areaFloor} results, kept between calls until one of the nine chunks changes. */
+	private final Long2IntOpenHashMap areaFloors = new Long2IntOpenHashMap(2048);
+	/** Results that lack a floor this call had no time for: good for this call only. */
 	private final Long2IntOpenHashMap areaFloorThisCall = new Long2IntOpenHashMap(1024);
 	private final LongOpenHashSet removedNodes = new LongOpenHashSet(1024);
 	private final BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
@@ -62,10 +67,13 @@ public final class SurfaceCaveCuller {
 	private ClientLevel lastLevel;
 	private long recomputeDeadline;
 	private int recomputesThisCall;
+	private boolean floorPostponed;
+	private long areaFloorsSince;
 
 	private SurfaceCaveCuller() {
 		chunkFloor.defaultReturnValue(OPEN);
 		chunkStamp.defaultReturnValue(Long.MIN_VALUE);
+		areaFloors.defaultReturnValue(Integer.MAX_VALUE);
 		areaFloorThisCall.defaultReturnValue(Integer.MAX_VALUE);
 		ButterConfigManager.addListener(ignored -> {
 			fallbackTripped.set(false);
@@ -91,9 +99,7 @@ public final class SurfaceCaveCuller {
 
 	/** Main thread: a block changed, so the floor of its chunk may have changed. */
 	public void onBlockChanged(BlockPos pos) {
-		long key = ChunkPos.pack(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
-		chunkStamp.remove(key);
-		chunkFloor.remove(key);
+		onChunkReplaced(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
 	}
 
 	/** Main thread: a chunk was (re)loaded from the network. */
@@ -101,11 +107,21 @@ public final class SurfaceCaveCuller {
 		long key = ChunkPos.pack(cx, cz);
 		chunkStamp.remove(key);
 		chunkFloor.remove(key);
+		forgetAreasAround(cx, cz);
+	}
+
+	private void forgetAreasAround(int cx, int cz) {
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				areaFloors.remove(ChunkPos.pack(cx + dx, cz + dz));
+			}
+		}
 	}
 
 	public void reset() {
 		chunkFloor.clear();
 		chunkStamp.clear();
+		areaFloors.clear();
 		areaFloorThisCall.clear();
 		removedNodes.clear();
 		lastLevel = null;
@@ -143,6 +159,10 @@ public final class SurfaceCaveCuller {
 			recomputeDeadline = now + RECOMPUTE_BUDGET_NANOS;
 			recomputesThisCall = 0;
 			areaFloorThisCall.clear();
+			if (now - areaFloorsSince > AREA_TTL_NANOS) {
+				areaFloors.clear();
+				areaFloorsSince = now;
+			}
 			removedNodes.clear();
 
 			int camX = SectionPos.x(cameraSectionNode);
@@ -215,10 +235,15 @@ public final class SurfaceCaveCuller {
 	/** Lowest occluding top block across the chunk and its 8 neighbours, or {@link #OPEN}. */
 	private int areaFloor(ClientLevel level, int cx, int cz, long now) {
 		long key = ChunkPos.pack(cx, cz);
-		int cached = areaFloorThisCall.get(key);
+		int cached = areaFloors.get(key);
 		if (cached != Integer.MAX_VALUE) {
 			return cached;
 		}
+		cached = areaFloorThisCall.get(key);
+		if (cached != Integer.MAX_VALUE) {
+			return cached;
+		}
+		floorPostponed = false;
 		int min = Integer.MAX_VALUE;
 		for (int dx = -1; dx <= 1 && min != OPEN; dx++) {
 			for (int dz = -1; dz <= 1; dz++) {
@@ -230,7 +255,7 @@ public final class SurfaceCaveCuller {
 				min = Math.min(min, f);
 			}
 		}
-		areaFloorThisCall.put(key, min);
+		(floorPostponed ? areaFloorThisCall : areaFloors).put(key, min);
 		return min;
 	}
 
@@ -242,11 +267,15 @@ public final class SurfaceCaveCuller {
 			return chunkFloor.get(key);
 		}
 		if (recomputesThisCall >= MIN_RECOMPUTES_PER_CALL && System.nanoTime() > recomputeDeadline) {
+			floorPostponed = true;
 			// Out of budget this call: keep a stale value if there is one, otherwise stay open.
 			return present ? chunkFloor.get(key) : OPEN;
 		}
 		recomputesThisCall++;
 		int floor = computeChunkFloor(level, cx, cz);
+		if (present && chunkFloor.get(key) != floor) {
+			forgetAreasAround(cx, cz);
+		}
 		chunkFloor.put(key, floor);
 		chunkStamp.put(key, now);
 		return floor;

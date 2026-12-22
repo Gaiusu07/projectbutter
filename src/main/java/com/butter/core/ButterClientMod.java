@@ -40,6 +40,7 @@ public class ButterClientMod implements ClientModInitializer {
 		}
 		com.butter.config.SettingsRegressionGuard.install();
 		com.butter.opt.chunk.LeafFaceCulling.install();
+		com.butter.opt.chunk.lod.SectionLod.install();
 		ButterCommands.register();
 		SmoothZoomController.getInstance().registerKeyBinding();
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(MOD_ID, "fps_hud"), ButterFpsHud::render);
@@ -52,9 +53,13 @@ public class ButterClientMod implements ClientModInitializer {
 			BelowFeetSelectiveMesher.getInstance().onClientTick(client);
 			SectionRebuildDebouncer.getInstance().onClientTick(client);
 			SmartTextureAnimationController.getInstance().onClientTick(client);
+			com.butter.opt.chunk.cache.SectionMeshCache.getInstance().update(client);
 			WorldPatternLearner.getInstance().onClientTick(client);
 			com.butter.config.SettingsRegressionGuard.getInstance().onClientTick(client);
 		});
+
+		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client ->
+			com.butter.opt.chunk.cache.SectionMeshCache.getInstance().onClientStopping());
 
 		ModCompatDetector compat = ModCompatDetector.getInstance();
 		if (compat.hasDetectedMods()) {

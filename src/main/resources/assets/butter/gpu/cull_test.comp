@@ -1,0 +1,93 @@
+#version 450
+// Tests every section in the frame against the first pass's depth, with this same frame's camera.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Infos { ivec4 infos[]; };
+layout(std430, binding = 1) readonly buffer Sections { uvec4 sections[]; };
+layout(std430, binding = 2) buffer History { uint history[]; };
+// Bit 0: visible. Bit 1: visible and not drawn by the first pass.
+layout(std430, binding = 3) writeonly buffer States { uint states[]; };
+layout(std430, binding = 4) readonly buffer Pyramid { float pyramid[]; };
+layout(std430, binding = 5) buffer Stats { uint tested; uint hidden; uint late; uint wasted; };
+layout(push_constant) uniform Push {
+    mat4 viewProj;
+    ivec4 cameraBlock; // w: sections
+    vec4 cameraFraction;
+};
+
+const float INFLATE = 0.05;
+const float NEAR_W = 0.1;
+const float DEPTH_MARGIN = 0.0005;
+const int TEXELS_PER_SIDE = 4;
+
+bool isHidden(vec3 lo, vec3 hi) {
+    vec2 low = vec2(1.0e9);
+    vec2 high = vec2(-1.0e9);
+    float nearest = 0.0;
+    for (int c = 0; c < 8; c++) {
+        vec4 p = viewProj * vec4((c & 1) == 0 ? lo.x : hi.x, (c & 2) == 0 ? lo.y : hi.y, (c & 4) == 0 ? lo.z : hi.z, 1.0);
+        if (p.w <= NEAR_W) {
+            return false; // touches or crosses the near plane
+        }
+        vec3 ndc = p.xyz / p.w;
+        low = min(low, ndc.xy);
+        high = max(high, ndc.xy);
+        nearest = max(nearest, ndc.z);
+    }
+    if (any(greaterThan(low, vec2(1.0))) || any(lessThan(high, vec2(-1.0)))) {
+        return true; // the geometry's own box is off screen
+    }
+    ivec2 size = ivec2(WIDTH, HEIGHT);
+    ivec2 from = clamp(ivec2(floor((low * 0.5 + 0.5) * vec2(size))), ivec2(0), size - 1);
+    ivec2 to = clamp(ivec2(floor((high * 0.5 + 0.5) * vec2(size))), ivec2(0), size - 1);
+    int span = max(to.x - from.x, to.y - from.y) + 1;
+    int level = 0;
+    int offset = 0;
+    while (level < LEVELS - 1 && (span >> level) > TEXELS_PER_SIDE) {
+        offset += (WIDTH >> level) * (HEIGHT >> level);
+        level++;
+    }
+    from >>= level;
+    to >>= level;
+    float limit = nearest * (1.0 + DEPTH_MARGIN);
+    for (int y = from.y; y <= to.y; y++) {
+        int row = offset + y * (WIDTH >> level);
+        for (int x = from.x; x <= to.x; x++) {
+            if (pyramid[row + x] <= limit) {
+                return false; // something on its footprint is farther than the box
+            }
+        }
+    }
+    return true;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(cameraBlock.w)) {
+        return;
+    }
+    uvec4 section = sections[i];
+    vec3 lo = vec3(0.0);
+    vec3 hi = vec3(16.0);
+    if (section.y != 0u) { // known bounds: six 6-bit fields, stored + 8
+        uint b = section.x;
+        lo = vec3(ivec3(b & 63u, (b >> 6) & 63u, (b >> 12) & 63u) - 8);
+        hi = vec3(ivec3((b >> 18) & 63u, (b >> 24) & 63u, section.y & 63u) - 8);
+    }
+    vec3 origin = vec3(infos[i].xyz - cameraBlock.xyz) - cameraFraction.xyz;
+    bool visible = !isHidden(origin + lo - INFLATE, origin + hi + INFLATE);
+    uint before = history[section.z];
+    uint now = visible ? 1u : 0u;
+    history[section.z] = now;
+    states[i] = now | ((now & (before ^ 1u)) << 1);
+    if (now != before) {
+        if (visible) {
+            atomicAdd(late, 1u);
+        } else {
+            atomicAdd(wasted, 1u);
+        }
+    }
+    atomicAdd(tested, 1u);
+    if (!visible) {
+        atomicAdd(hidden, 1u);
+    }
+}

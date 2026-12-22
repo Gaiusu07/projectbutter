@@ -1,6 +1,7 @@
 package com.butter.mixin.pacing;
 
 import com.butter.config.ButterConfigManager;
+import com.butter.opt.pacing.ClientLightBudget;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.world.level.chunk.LightChunkGetter;
@@ -19,7 +20,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * (it showed up as {@code SkyDataLayerStorageMap.copy} and {@code Long2ObjectOpenHashMap.clone} in slow frames, and
  * as garbage for the GC). On the client the copy, and the section rebuilds it announces, now happen at most once per
  * game tick (50 ms); changes in between are carried by the next copy, since the client runs this every frame.
- * Deviation from vanilla: a light change can reach the meshes up to 50 ms later. The server is untouched.
+ * Deviation from vanilla: a light change can reach the meshes up to 50 ms later. Not after a block change: then the
+ * section would be rebuilt with the old light and again 50 ms later, twice the work and a flash of wrong light, so
+ * the copy is made at once and the block and its light reach the meshes together, as in vanilla. Copies are cheap
+ * since the light maps are copied by parts. The server is untouched.
  */
 @Mixin(LayerLightSectionStorage.class)
 public abstract class ClientLightCopyThrottleMixin {
@@ -44,7 +48,7 @@ public abstract class ClientLightCopyThrottleMixin {
 			return;
 		}
 		long now = System.nanoTime();
-		if (now - butter$lastCopyNanos < BUTTER_MIN_INTERVAL_NANOS) {
+		if (now - butter$lastCopyNanos < BUTTER_MIN_INTERVAL_NANOS && ClientLightBudget.lastBlockChangeNanos() <= butter$lastCopyNanos) {
 			ci.cancel();
 			return;
 		}

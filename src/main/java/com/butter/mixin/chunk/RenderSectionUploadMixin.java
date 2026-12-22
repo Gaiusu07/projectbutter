@@ -11,6 +11,7 @@ import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -31,6 +32,13 @@ import java.nio.ByteBuffer;
 public class RenderSectionUploadMixin {
 	@Shadow
 	private volatile long sectionNode;
+
+	/**
+	 * Whether geometry of this section was handed over since its last removal. Most sections are empty, and a
+	 * full rebuild resets all of them (over 100,000 at render distance 32): those have nothing to remove.
+	 */
+	@Unique
+	private volatile boolean butter$handedOver;
 
 	@Inject(method = "addSectionBuffersToUberBuffer", at = @At("HEAD"), cancellable = true)
 	private void butter$onAddSectionBuffers(
@@ -65,6 +73,7 @@ public class RenderSectionUploadMixin {
 			compiledMesh.setIndexBufferUploaded(layer);
 		}
 		if (vertexBuffer != null) {
+			butter$handedOver = true;
 			coalescer.stageSubchunkUpload(self, node, layer, compiledMesh, vertexBuffer, indexBuffer);
 		} else if (indexBuffer != null) {
 			SectionMesh.SectionDraw draw = compiledMesh.getSectionDraw(layer);
@@ -92,12 +101,32 @@ public class RenderSectionUploadMixin {
 			// Meshes with draws reach Butter layer by layer; a mesh with nothing to draw never
 			// does, so clear the section's old geometry explicitly.
 			VulkanChunkUploadCoalescer coalescer = VulkanChunkUploadCoalescer.getInstance();
-			if (coalescer.isEnabled() && (newMesh == null || !newMesh.hasRenderableLayers())) {
+			if (butter$handedOver && coalescer.isEnabled() && (newMesh == null || !newMesh.hasRenderableLayers())) {
+				butter$handedOver = false;
 				coalescer.stageSubchunkRemoval(sectionNode);
 			}
 		} catch (Throwable t) {
 			ButterClientMod.LOGGER.warn("[Butter] RenderSection mesh swap staging failed.", t);
 		}
+	}
+
+	@Inject(method = "setSectionMesh", at = @At("RETURN"))
+	private void butter$noteBlockEntities(SectionMesh newMesh, CallbackInfoReturnable<SectionMesh> cir) {
+		com.butter.opt.visibility.BlockEntitySections.onMeshSwapped(cir.getReturnValue(), newMesh);
+	}
+
+	@Inject(method = "setSectionMesh", at = @At("RETURN"))
+	private void butter$noteTerrainReplaced(SectionMesh newMesh, CallbackInfoReturnable<SectionMesh> cir) {
+		SectionMesh old = cir.getReturnValue();
+		if (old != null && old.hasRenderableLayers()) {
+			com.butter.opt.visibility.occlusion.HiZOcclusion.getInstance().onTerrainReplaced(
+				net.minecraft.core.SectionPos.x(sectionNode), net.minecraft.core.SectionPos.y(sectionNode), net.minecraft.core.SectionPos.z(sectionNode));
+		}
+	}
+
+	@Inject(method = "reset", at = @At("RETURN"))
+	private void butter$noteBlockEntitiesReset(CallbackInfo ci) {
+		com.butter.opt.visibility.BlockEntitySections.onMeshReset();
 	}
 
 	@Inject(method = "reset", at = @At("HEAD"))
@@ -107,7 +136,8 @@ public class RenderSectionUploadMixin {
 			AsyncTranslucencySorter.getInstance().invalidateSection(node);
 			SmartTextureAnimationController.getInstance().removeSection(node);
 			VulkanChunkUploadCoalescer coalescer = VulkanChunkUploadCoalescer.getInstance();
-			if (coalescer.isEnabled()) {
+			if (butter$handedOver && coalescer.isEnabled()) {
+				butter$handedOver = false;
 				coalescer.stageSubchunkRemoval(node);
 			}
 		} catch (Throwable t) {
