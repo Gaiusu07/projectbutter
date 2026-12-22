@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Tracks whether the renderer is evaluating {@link VisibilityContextMode#MAIN_VIEW}
- * or {@link VisibilityContextMode#SHADOW_VIEW} and decides when view-driven envelope culling applies.
+ * or {@link VisibilityContextMode#SHADOW_VIEW} and which of Butter's view rules apply to it.
  */
 public final class VisibilityContextTracker {
 	private static final AtomicReference<VisibilityContextMode> MODE =
@@ -35,19 +35,19 @@ public final class VisibilityContextTracker {
 		return MODE.get();
 	}
 
-	/**
-	 * Returns {@code true} when Butter's view-driven visibility envelope must be bypassed
-	 * (mod disabled, feature toggled off, shader pack incompatibility hint, or shadow pass).
-	 */
-	public static boolean shouldBypassEnvelope() {
+	/** Whether the game's list of visible sections must be left alone: a shadow pass sees from elsewhere, and a shader pack can ask for it. */
+	public static boolean isTrimmingBlocked() {
+		return !ButterConfigManager.get().general.modEnabled || MODE.get() == VisibilityContextMode.SHADOW_VIEW || isBlockedByShaderPack();
+	}
+
+	/** Whether chunk sections are built in the game's own order instead of the ones in view first. */
+	public static boolean usesVanillaBuildOrder() {
 		ButterConfig config = ButterConfigManager.get();
-		if (!config.general.modEnabled || !config.visibility.viewDrivenTraversal) {
-			return true;
-		}
-		ShaderPipelineHints hints = ButterVulkanApi.getInstance().getActivePipelineHints();
-		if (hints.isOptimizationDisabled(ShaderPipelineHints.OptimizationFlag.VIEW_DRIVEN_TRAVERSAL)) {
-			return true;
-		}
-		return MODE.get() == VisibilityContextMode.SHADOW_VIEW && hints.requiresShadowPass();
+		return !config.general.modEnabled || !config.visibility.viewDrivenTraversal || isBlockedByShaderPack();
+	}
+
+	private static boolean isBlockedByShaderPack() {
+		return ButterVulkanApi.getInstance().getActivePipelineHints()
+			.isOptimizationDisabled(ShaderPipelineHints.OptimizationFlag.VIEW_DRIVEN_TRAVERSAL);
 	}
 }

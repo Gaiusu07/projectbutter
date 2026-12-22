@@ -188,7 +188,7 @@ public final class EntityShadows {
 
 	public static String statsText(long[] start, int frames) {
 		if (!isEnabled()) {
-			return "Sombras de entidade -> otimização desligada" + System.lineSeparator();
+			return "Entity shadows -> optimization off" + System.lineSeparator();
 		}
 		long[] now = counters();
 		long lookups = now[0] - start[0];
@@ -196,8 +196,8 @@ public final class EntityShadows {
 		long direct = now[2] - start[2];
 		double perFrame = frames > 0 ? 1.0 / frames : 0.0;
 		String cache = isCacheActive()
-			? String.format(java.util.Locale.ROOT, "%.0f consultas de bloco por frame, %.0f%% reaproveitadas", lookups * perFrame, lookups > 0 ? 100.0 * hits / lookups : 0.0)
-			: (POLYDIUM ? "cache de blocos a cargo do Polydium" : "cache de blocos desligado");
-		return String.format(java.util.Locale.ROOT, "Sombras de entidade -> %s | %.0f pedaços por frame gravados direto%n", cache, direct * perFrame);
+			? String.format(java.util.Locale.ROOT, "%.0f block lookups per frame, %.0f%% reused", lookups * perFrame, lookups > 0 ? 100.0 * hits / lookups : 0.0)
+			: (POLYDIUM ? "block cache left to Polydium" : "block cache off");
+		return String.format(java.util.Locale.ROOT, "Entity shadows -> %s | %.0f pieces per frame written directly%n", cache, direct * perFrame);
 	}
 }

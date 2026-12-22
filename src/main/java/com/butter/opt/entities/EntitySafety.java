@@ -10,7 +10,7 @@ import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * Entities Butter never culls or throttles, whatever the distance or visibility: players, the
+ * Entities Butter never culls or leaves without ticks, whatever the distance or visibility: players, the
  * camera entity, whatever the crosshair is on, vehicles and their riders, glowing entities,
  * bosses (vanilla's and anything with 100+ max health), and every entity while hitboxes are
  * shown (F3+B), so what is drawn always matches what can be hit.

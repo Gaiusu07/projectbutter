@@ -57,23 +57,6 @@ public final class RenderRegion {
 	/** Packed geometry box per section for occlusion tests (see SectionGeometryBounds); 0 = whole section. */
 	public final long[] geometryBounds = new long[REGION_VOLUME];
 	public final byte[] dirtyFlags = new byte[REGION_VOLUME];
-	public final long[] visibilityMasks = new long[REGION_VOLUME];
-	/** Animated sprites of each slot's section, looked up once per compile ({@link com.butter.opt.quality.SmartTextureAnimationController#entryFor}). */
-	public final Object[] animSprites = new Object[REGION_VOLUME];
-
-	public void setVisibilityBitmask(int localIdx, long mask) {
-		if (localIdx >= 0 && localIdx < REGION_VOLUME) {
-			this.visibilityMasks[localIdx] = mask;
-		}
-	}
-
-	public long getVisibilityBitmask(int localIdx) {
-		if (localIdx >= 0 && localIdx < REGION_VOLUME) {
-			return this.visibilityMasks[localIdx];
-		}
-		return com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK;
-	}
-
 	// Contiguous flat draw metadata per (section * 3 + layerOrdinal)
 	public final int[] baseVertex = new int[REGION_VOLUME * LAYER_COUNT];
 	public final int[] vertexCount = new int[REGION_VOLUME * LAYER_COUNT];
@@ -167,7 +150,6 @@ public final class RenderRegion {
 		// Fixed for the region's life: a change of vertex layout releases every region first.
 		this.vertexStrideBytes = com.butter.opt.chunk.vertex.CompactTerrainCodec.regionStride();
 		Arrays.fill(this.visibleInfoIndices, -1);
-		Arrays.fill(this.visibilityMasks, com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK);
 	}
 
 	public static long regionKeyForSection(long sectionNode) {
@@ -209,9 +191,6 @@ public final class RenderRegion {
 		this.originY[localIdx] = SectionPos.sectionToBlockCoord(SectionPos.y(sectionNode));
 		this.originZ[localIdx] = SectionPos.sectionToBlockCoord(SectionPos.z(sectionNode));
 
-		if (vertexPayload != null) {
-			this.animSprites[localIdx] = com.butter.opt.quality.SmartTextureAnimationController.getInstance().entryFor(sectionNode);
-		}
 		if (vertexPayload != null) {
 			// Fresh section compilation: clear any sibling layers no longer present in CompiledSectionMesh.
 			for (int otherIdx = 0; otherIdx < LAYER_COUNT; otherIdx++) {
@@ -336,8 +315,6 @@ public final class RenderRegion {
 	/** @return whether the section had geometry here */
 	public synchronized boolean removeSubchunk(long sectionNode) {
 		int localIdx = localIndex(sectionNode);
-		animSprites[localIdx] = null;
-		visibilityMasks[localIdx] = com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK;
 		if (layerFlags[localIdx] == 0) {
 			return false;
 		}
@@ -447,7 +424,6 @@ public final class RenderRegion {
 		Arrays.fill(indexCount, 0);
 		Arrays.fill(indexMode, INDEX_MODE_SHARED_QUAD);
 		Arrays.fill(layerCounts, 0);
-		Arrays.fill(visibilityMasks, com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK);
 		visibleCount = 0;
 
 		if (vertexArena != null) {

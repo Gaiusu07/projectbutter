@@ -4,7 +4,6 @@ import com.butter.api.vulkan.ButterVulkanApi;
 import com.butter.api.vulkan.ShaderPipelineHints;
 import com.butter.config.ButterConfig;
 import com.butter.config.ButterConfigManager;
-import com.butter.learning.WorldPatternLearner;
 import com.butter.metrics.ButterDiagnostics;
 import com.butter.mixin.visibility.FrustumAccessor;
 import com.butter.opt.modpack.ModCompatDetector;
@@ -52,7 +51,6 @@ public final class BlockEntityCuller {
 	private long cachedFrameNumber = -1L;
 	private boolean cachedEnabled = false;
 	private double cachedMaxDistSq = 128.0 * 128.0;
-	private double cachedTightMaxDistSq = 96.0 * 96.0;
 	private boolean cachedYieldFrustum = false;
 	private List<String> cachedExcludedNamespaces = null;
 
@@ -106,13 +104,8 @@ public final class BlockEntityCuller {
 		if (!active) {
 			return;
 		}
-		double maxDist = WorldPatternLearner.getInstance()
-			.getActiveAdjustments()
-			.resolveBlockEntityRenderDistance(config.modpackEntities.blockEntityRenderDistance);
-		maxDist = Math.max(16.0, Math.min(256.0, maxDist));
+		double maxDist = Math.clamp(config.modpackEntities.blockEntityRenderDistance, 16, 256);
 		cachedMaxDistSq = maxDist * maxDist;
-		double tightMaxDist = Math.max(24.0, maxDist * 0.75);
-		cachedTightMaxDistSq = tightMaxDist * tightMaxDist;
 		cachedYieldFrustum = ModCompatDetector.getInstance().shouldYieldBlockEntityFrustumCulling();
 		cachedExcludedNamespaces = config.modpackEntities.excludedBlockEntityNamespaces;
 	}
@@ -210,10 +203,7 @@ public final class BlockEntityCuller {
 		double dy = cy - cameraPos.y;
 		double dz = cz - cameraPos.z;
 		double distSq = dx * dx + dy * dy + dz * dz;
-		double activeMaxDistSq = FramePacingBudget.getInstance().isOverFrameBudget()
-			? cachedTightMaxDistSq
-			: cachedMaxDistSq;
-		if (distSq > activeMaxDistSq) {
+		if (distSq > cachedMaxDistSq) {
 			return culled(type);
 		}
 		if (distSq <= NEAR_FRUSTUM_GRACE_SQ) {
@@ -264,7 +254,7 @@ public final class BlockEntityCuller {
 
 	private static boolean culled(BlockEntityType<?> type) {
 		ButterDiagnostics.getInstance().recordCulledBlockEntity();
-		ModCostTracker.getInstance().increment(type, ModCostTracker.BE_CULLED);
+		ModCostTracker.count(type, ModCostTracker.BE_CULLED);
 		return true;
 	}
 

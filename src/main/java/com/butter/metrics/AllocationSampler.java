@@ -98,7 +98,7 @@ final class AllocationSampler {
 				ButterClientMod.LOGGER.info("\n{}", text);
 				Path dir = FabricLoader.getInstance().getConfigDir().resolve("butter-benchmarks");
 				Files.createDirectories(dir);
-				Files.writeString(dir.resolve(baseName + "-alocacoes.txt"), text, StandardCharsets.UTF_8);
+				Files.writeString(dir.resolve(baseName + "-allocations.txt"), text, StandardCharsets.UTF_8);
 			} catch (Throwable t) {
 				ButterClientMod.LOGGER.warn("[Butter] Allocation analysis failed.", t);
 			} finally {
@@ -186,10 +186,10 @@ final class AllocationSampler {
 					break;
 				}
 				if (mod == null) {
-					mod = sawMinecraft ? "minecraft" : "java/bibliotecas";
+					mod = sawMinecraft ? "minecraft" : "java/libraries";
 				}
 				if (site == null) {
-					site = frames.isEmpty() ? "(sem pilha)" : "(só JDK/bibliotecas)";
+					site = frames.isEmpty() ? "(no stack)" : "(only JDK/libraries)";
 				}
 				add(byMod, mod, weight);
 				add(sitesByMod.computeIfAbsent(mod, k -> new HashMap<>()), site, weight);
@@ -202,48 +202,48 @@ final class AllocationSampler {
 		}
 
 		StringBuilder sb = new StringBuilder();
-		sb.append("==================== Butter: alocações no bench (amostragem JFR) ====================\n");
+		sb.append("==================== Butter: allocations (JFR sampling) ====================\n");
 		sb.append(String.format(Locale.ROOT,
-			"Total estimado: %.1f MB em %.1f s (%.0f MB/s) | %d amostras | GCs: %d, pausas somadas %.1f ms, maior %.1f ms%n",
+			"Estimated total: %.1f MB in %.1f s (%.0f MB/s) | %d samples | GCs: %d, pauses %.1f ms in total, longest %.1f ms%n",
 			total / 1048576.0, seconds, total / seconds / 1048576.0, samples, gcCount, gcPauseNanos / 1e6, gcMaxPauseNanos / 1e6));
-		sb.append("Os valores são estimativas proporcionais (cada amostra representa o que a thread alocou desde a anterior).\n");
+		sb.append("The values are proportional estimates (each sample stands for what the thread allocated since the one before).\n");
 
-		sb.append("\n--- Por mod (o mod mais próximo da alocação na pilha) ---\n");
+		sb.append("\n--- Per mod (the one closest to the allocation on the stack) ---\n");
 		for (Map.Entry<String, long[]> e : top(byMod, TOP_MODS)) {
 			long b = e.getValue()[0];
-			sb.append(String.format(Locale.ROOT, "%-28s %8.1f MB/s  %5.1f%%   principais locais: %s%n",
+			sb.append(String.format(Locale.ROOT, "%-28s %8.1f MB/s  %5.1f%%   main places: %s%n",
 				e.getKey(), b / seconds / 1048576.0, pct(b, total), topSites(sitesByMod.get(e.getKey()), b)));
 		}
 
-		sb.append("\n--- Por local do código (primeiro método fora do JDK) ---\n");
+		sb.append("\n--- Per code location (first method outside the JDK) ---\n");
 		List<Map.Entry<String, Site>> siteList = new ArrayList<>(sites.entrySet());
 		siteList.sort((a, b) -> Long.compare(b.getValue().bytes, a.getValue().bytes));
 		for (int i = 0; i < Math.min(TOP_SITES, siteList.size()); i++) {
 			Map.Entry<String, Site> e = siteList.get(i);
 			String[] key = e.getKey().split("\u0000", 2);
 			Site s = e.getValue();
-			sb.append(String.format(Locale.ROOT, "%6.1f MB/s %5.1f%%  %s  [%s]  tipos: %s%n",
+			sb.append(String.format(Locale.ROOT, "%6.1f MB/s %5.1f%%  %s  [%s]  types: %s%n",
 				s.bytes / seconds / 1048576.0, pct(s.bytes, total), key[0], key[1], topTypes(s.types, s.bytes)));
 		}
 
-		sb.append("\n--- Por tipo alocado ---\n");
+		sb.append("\n--- Per allocated type ---\n");
 		for (Map.Entry<String, long[]> e : top(byType, TOP_TYPES)) {
 			sb.append(String.format(Locale.ROOT, "%6.1f MB/s %5.1f%%  %s%n",
 				e.getValue()[0] / seconds / 1048576.0, pct(e.getValue()[0], total), e.getKey()));
 		}
 
-		sb.append("\n--- Por thread ---\n");
+		sb.append("\n--- Per thread ---\n");
 		for (Map.Entry<String, long[]> e : top(byThread, 10)) {
 			sb.append(String.format(Locale.ROOT, "%6.1f MB/s %5.1f%%  %s%n",
 				e.getValue()[0] / seconds / 1048576.0, pct(e.getValue()[0], total), e.getKey()));
 		}
 
 		if (!gcByCause.isEmpty()) {
-			sb.append("\n--- Coletas de lixo (coletor / causa) ---\n");
+			sb.append("\n--- Garbage collections (collector / cause) ---\n");
 			List<Map.Entry<String, long[]>> gcs = new ArrayList<>(gcByCause.entrySet());
 			gcs.sort((a, b) -> Long.compare(b.getValue()[1], a.getValue()[1]));
 			for (Map.Entry<String, long[]> e : gcs) {
-				sb.append(String.format(Locale.ROOT, "%4d×  %7.1f ms de pausa  %s%n", e.getValue()[0], e.getValue()[1] / 1e6, e.getKey()));
+				sb.append(String.format(Locale.ROOT, "%4d×  %7.1f ms paused  %s%n", e.getValue()[0], e.getValue()[1] / 1e6, e.getKey()));
 			}
 		}
 		sb.append("=====================================================================================\n");

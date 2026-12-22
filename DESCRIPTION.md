@@ -11,13 +11,15 @@
 
 ### Rendering
 - Uploads chunk meshes to the GPU more efficiently and spreads that work over frames, to avoid stutters.
-- Skips drawing what you can't see: hidden chunk sections, distant block entities and entities behind walls.
+- Skips drawing what you can't see: hidden chunk sections, distant block entities, and mobs, chests and signs behind walls.
+- Keeps the chunks it has built, in memory and on disk, and reuses them when you come back instead of building them again.
+- Lighter particles: they are drawn in batches, and big groups of them behind walls are skipped.
 - Lighter leaf rendering, with a choice between Detailed, Smart and Fast.
-- Animated textures that are far away or off screen update less often.
 
 ### Frame pacing
 - Spreads heavy work over frames: chunk rebuilds, light updates and block entity updates, so one busy frame doesn't freeze the game.
 - Never delays chunk updates right around you, so blocks you or other players change nearby update instantly.
+- **Low Latency Mode** (off by default): when the graphics card limits your FPS, each frame starts just in time for it, so the mouse feels quicker.
 
 ### Server and world (singleplayer)
 - Faster villager and point-of-interest lookups, including on worlds taller than vanilla.

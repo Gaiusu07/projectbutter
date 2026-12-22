@@ -142,7 +142,7 @@ public final class AllocationProfiler {
 		double seconds = Math.max(1e-3, (System.nanoTime() - session.startNanos) / 1e9);
 		StringBuilder sb = new StringBuilder();
 		if (threads == null) {
-			sb.append("Alocações -> contadores por thread indisponíveis nesta JVM\n");
+			sb.append("Allocations -> no per-thread counters on this JVM\n");
 		} else {
 			long renderBytes = session.startRenderBytes >= 0L && RenderSystem.isOnRenderThread()
 				? currentThreadBytes() - session.startRenderBytes
@@ -162,14 +162,14 @@ public final class AllocationProfiler {
 				g[1]++;
 			}
 			sb.append(String.format(Locale.ROOT,
-				"Alocações (JVM inteira) -> %.0f MB/s (%.1f MB no bench)%s%n",
+				"Allocations (whole JVM) -> %.0f MB/s (%.1f MB in this run)%s%n",
 				total / seconds / 1048576.0, total / 1048576.0,
 				renderBytes >= 0L && frames > 0
-					? String.format(Locale.ROOT, " | thread de render: %.0f KB por frame (%.0f MB/s)", renderBytes / 1024.0 / frames, renderBytes / seconds / 1048576.0)
+					? String.format(Locale.ROOT, " | render thread: %.0f KB per frame (%.0f MB/s)", renderBytes / 1024.0 / frames, renderBytes / seconds / 1048576.0)
 					: ""));
 			List<Map.Entry<String, long[]>> sorted = new ArrayList<>(groups.entrySet());
 			sorted.sort((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]));
-			sb.append("Alocações por thread -> ");
+			sb.append("Allocations per thread -> ");
 			for (int i = 0; i < Math.min(8, sorted.size()); i++) {
 				Map.Entry<String, long[]> e = sorted.get(i);
 				if (i > 0) {
@@ -189,7 +189,7 @@ public final class AllocationProfiler {
 				}
 				order.sort((a, b) -> Long.compare(phaseBytes[b], phaseBytes[a]));
 				if (!order.isEmpty()) {
-					sb.append("Alocações por fase (thread de render, KB por frame) -> ");
+					sb.append("Allocations per phase (render thread, KB per frame) -> ");
 					for (int i = 0; i < Math.min(10, order.size()); i++) {
 						int k = order.get(i);
 						if (i > 0) {
@@ -203,10 +203,10 @@ public final class AllocationProfiler {
 		}
 		if (session.sampler != null) {
 			session.sampler.finishAsync(reportBaseName, seconds);
-			sb.append("Alocações por mod e por local -> amostragem JFR em andamento; o resultado sai no log e em config/butter-benchmarks/")
-				.append(reportBaseName).append("-alocacoes.txt\n");
+			sb.append("Allocations per mod and code location -> JFR sampling being read; the result goes to the log and to config/butter-benchmarks/")
+				.append(reportBaseName).append("-allocations.txt\n");
 		} else if (ButterConfigManager.get().general.benchAllocationProfiling && AllocationSampler.unavailableReason() != null) {
-			sb.append("Alocações por mod -> amostragem JFR indisponível: ").append(AllocationSampler.unavailableReason()).append('\n');
+			sb.append("Allocations per mod -> JFR sampling unavailable: ").append(AllocationSampler.unavailableReason()).append('\n');
 		}
 		return sb.toString();
 	}

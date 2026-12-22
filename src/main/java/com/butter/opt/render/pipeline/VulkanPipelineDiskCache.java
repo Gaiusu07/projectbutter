@@ -189,10 +189,10 @@ public final class VulkanPipelineDiskCache {
 	public static String statsText() {
 		if (!isEnabled()) {
 			return FabricLoader.getInstance().isModLoaded("polydium")
-				? "Cache de pipelines Vulkan -> feito pelo Polydium" + System.lineSeparator()
-				: "Cache de pipelines Vulkan -> desligado" + System.lineSeparator();
+				? "Vulkan pipeline cache -> done by Polydium" + System.lineSeparator()
+				: "Vulkan pipeline cache -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Cache de pipelines Vulkan -> %s, %.1f KB lidos do disco, %d pipelines criados com ele%n",
-			cache != 0L ? "ativo" : (failed ? "falhou" : "ainda não criado"), loadedBytes / 1024.0, created);
+		return String.format(Locale.ROOT, "Vulkan pipeline cache -> %s, %.1f KB read from disk, %d pipelines created with it%n",
+			cache != 0L ? "on" : (failed ? "failed" : "not created yet"), loadedBytes / 1024.0, created);
 	}
 }

@@ -57,10 +57,10 @@ public final class SectionBuildTracker {
 			distinct = LAST_BUILD.size();
 		}
 		if (b == 0L) {
-			return "Montagem de seções -> nenhuma seção montada durante o bench" + System.lineSeparator();
+			return "Section building -> no section built during the run" + System.lineSeparator();
 		}
 		return String.format(Locale.ROOT,
-			"Montagem de seções -> %d montagens de %d seções | %d (%.1f%%) remontadas em menos de 3 s (luz/vizinho tardio ou edição)%n",
+			"Section building -> %d builds of %d sections | %d (%.1f%%) rebuilt within 3 s (late light or neighbour, or an edit)%n",
 			b, distinct, q, 100.0 * q / b);
 	}
 }

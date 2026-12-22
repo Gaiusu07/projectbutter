@@ -1,6 +1,5 @@
 package com.butter.opt.chunk.mesh;
 
-import com.butter.opt.chunk.cache.SliceReads;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.core.BlockPos;
@@ -21,14 +20,12 @@ import net.minecraft.world.level.material.Fluids;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Thread-local contiguous {@code 18 x 18 x 18} (16^3 section + 1-block border in all 6
  * directions) flat snapshot of {@link BlockState}, {@link FluidState}, sky/block light levels,
- * smooth light coords, shade brightness, and 2D biome tint columns.
+ * smooth light coords, shade brightness, and biome tints ({@link SliceTints}).
  * <p>
  * Worker-thread chunk compilation reads exclusively from these flat primitive arrays instead
  * of querying {@code ClientLevel} or allocating {@code BlockPos} keys per block/vertex.
@@ -46,8 +43,6 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 	public static final int LIGHT_UNSET = Integer.MIN_VALUE;
 	public static final float SHADE_UNSET = -1.0f;
 	private static final byte LIGHT_BYTE_UNSET = -1;
-	private static final int TINT_UNSET = Integer.MIN_VALUE;
-	private static final int FAST_RESOLVER_SLOTS = 4;
 
 	static {
 		for (Direction dir : Direction.values()) {
@@ -63,10 +58,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 	public final int[] packedLight = new int[BOX_VOLUME];
 	public final float[] shadeBrightness = new float[BOX_VOLUME];
 
-	private final ColorResolver[] fastResolvers = new ColorResolver[FAST_RESOLVER_SLOTS];
-	private final int[][] fastTintTables = new int[FAST_RESOLVER_SLOTS][];
-	private int fastResolverCount = 0;
-	private final Map<ColorResolver, int[]> overflowTintTables = new IdentityHashMap<>(2);
+	private final SliceTints tints = new SliceTints();
 
 	private final BlockPos.MutableBlockPos probePos = new BlockPos.MutableBlockPos();
 	private final BlockState airDefault = Blocks.AIR.defaultBlockState();
@@ -91,15 +83,11 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 	private static final int OUTER_SIZE = 20;
 	private static final int LIGHT_WORDS = (BOX_VOLUME + 63) / 64;
 	private static final int OUTER_WORDS = (OUTER_SIZE * OUTER_SIZE * OUTER_SIZE + 63) / 64;
-	private static final int TINT_WORDS = (BOX_PLANE + 63) / 64;
 	/** Largest output of {@link #writeReads}. */
-	public static final int MAX_READS_BYTES = (LIGHT_WORDS + OUTER_WORDS) * 8 + 1 + FAST_RESOLVER_SLOTS * (1 + TINT_WORDS * 8 + BOX_PLANE);
+	public static final int MAX_READS_BYTES = (LIGHT_WORDS + OUTER_WORDS) * 8 + SliceTints.MAX_BYTES;
 
 	private final long[] lightBits = new long[LIGHT_WORDS];
 	private final long[] outerBits = new long[OUTER_WORDS];
-	/** Height, from the bottom of the box, each colour in the tint tables was taken at. */
-	private final byte[][] fastTintY = new byte[FAST_RESOLVER_SLOTS][BOX_PLANE];
-	private final BlockPos.MutableBlockPos tintPos = new BlockPos.MutableBlockPos();
 	/** Something was read that {@link #writeReads} cannot describe. */
 	private boolean foreignReads = false;
 	private boolean hasBlockEntities = false;
@@ -107,7 +95,6 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 	private long blockHash2;
 	private long lightHash;
 	private long outerHash;
-	private long tintHash;
 
 	public void populate(SectionPos sectionPos, RenderSectionRegion region) {
 		this.sourceRegion = region;
@@ -125,16 +112,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 
 		Arrays.fill(this.packedLight, LIGHT_UNSET);
 		Arrays.fill(this.shadeBrightness, SHADE_UNSET);
-		for (int i = 0; i < this.fastResolverCount; i++) {
-			if (this.fastTintTables[i] != null) {
-				Arrays.fill(this.fastTintTables[i], TINT_UNSET);
-			}
-			this.fastResolvers[i] = null;
-		}
-		this.fastResolverCount = 0;
-		if (!this.overflowTintTables.isEmpty()) {
-			this.overflowTintTables.clear();
-		}
+		this.tints.begin(region, minBoxX, minBoxY, minBoxZ);
 
 		Arrays.fill(this.outerBits, 0L);
 		this.foreignReads = false;
@@ -253,6 +231,17 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		return value;
 	}
 
+	/**
+	 * The light on a face of {@code lit} looking out onto the block at {@code idx}: what reaches that place, and the glow
+	 * of the lit block itself. The glow of the block next to it does not count.
+	 */
+	public int getFaceLightAtIndex(int idx, BlockState lit) {
+		if (lit.emissiveRendering()) {
+			return LightCoordsUtil.FULL_BRIGHT;
+		}
+		return LightCoordsUtil.pack(Math.max(getBlockLightAtIndex(idx), lit.getLightEmission()), getSkyLightAtIndex(idx));
+	}
+
 	public int getPackedLightAtIndex(int idx) {
 		int cached = packedLight[idx];
 		if (cached != LIGHT_UNSET) {
@@ -350,56 +339,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (pos == null || resolver == null) {
 			return -1;
 		}
-		int lx = pos.getX() - minBoxX;
-		int lz = pos.getZ() - minBoxZ;
-		if (lx < 0 || lx >= BOX_SIZE || lz < 0 || lz >= BOX_SIZE) {
-			foreignReads = true;
-			return sourceRegion != null ? sourceRegion.getBlockTint(pos, resolver) : -1;
-		}
-		int colIdx = lx * BOX_SIZE + lz;
-		int[] table = findOrCreateTintTable(resolver);
-		int cached = table[colIdx];
-		if (cached != TINT_UNSET) {
-			return cached;
-		}
-		int computed = -1;
-		if ((Object) sourceRegion instanceof SliceReads reads) {
-			computed = reads.butter$levelTint(pos, resolver);
-		} else if (sourceRegion != null) {
-			computed = sourceRegion.getBlockTint(pos, resolver);
-		}
-		if (computed != TINT_UNSET) {
-			table[colIdx] = computed;
-			noteTintRead(table, colIdx, pos.getY() - minBoxY);
-		}
-		return computed;
-	}
-
-	private int[] findOrCreateTintTable(ColorResolver resolver) {
-		for (int i = 0; i < fastResolverCount; i++) {
-			if (fastResolvers[i] == resolver) {
-				return fastTintTables[i];
-			}
-		}
-		if (fastResolverCount < FAST_RESOLVER_SLOTS) {
-			int slot = fastResolverCount++;
-			int[] table = fastTintTables[slot];
-			if (table == null) {
-				table = new int[BOX_PLANE];
-				fastTintTables[slot] = table;
-			}
-			Arrays.fill(table, TINT_UNSET);
-			fastResolvers[slot] = resolver;
-			return table;
-		}
-		foreignReads = true;
-		int[] overflow = overflowTintTables.get(resolver);
-		if (overflow == null) {
-			overflow = new int[BOX_PLANE];
-			Arrays.fill(overflow, TINT_UNSET);
-			overflowTintTables.put(resolver, overflow);
-		}
-		return overflow;
+		return tints.get(pos, resolver);
 	}
 
 	@Override
@@ -481,15 +421,13 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		Arrays.fill(blockLight, LIGHT_BYTE_UNSET);
 		Arrays.fill(packedLight, LIGHT_UNSET);
 		Arrays.fill(outerBits, 0L);
-		Arrays.fill(fastResolvers, null);
-		fastResolverCount = 0; // a table is cleared when it is taken again
-		overflowTintTables.clear();
+		tints.forget();
 		foreignReads = false;
 	}
 
 	/** True when the mesh may depend on something {@link #writeReads} cannot describe. */
 	public boolean hasForeignReads() {
-		return foreignReads;
+		return foreignReads || tints.isForeign();
 	}
 
 	public void markForeignRead() {
@@ -508,18 +446,6 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		outerBits[bit >> 6] |= 1L << bit;
 	}
 
-	private void noteTintRead(int[] table, int column, int y) {
-		for (int i = 0; i < fastResolverCount; i++) {
-			if (fastTintTables[i] == table) {
-				if (y < 0 || y >= BOX_SIZE || SliceReads.resolverId(fastResolvers[i]) < 0) {
-					foreignReads = true;
-				}
-				fastTintY[i][column] = (byte) y;
-				return;
-			}
-		}
-	}
-
 	/** Writes which light, outer blocks and colours were read, and hashes their values. */
 	public void writeReads(ByteBuffer out) {
 		Arrays.fill(lightBits, 0L);
@@ -536,30 +462,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		}
 		lightHash = hashLight(lightBits);
 		outerHash = hashOuter(outerBits);
-		long tints = 1L;
-		out.put((byte) fastResolverCount);
-		for (int i = 0; i < fastResolverCount; i++) {
-			int id = SliceReads.resolverId(fastResolvers[i]);
-			out.put((byte) id);
-			tints = mix(tints, id);
-			int[] table = fastTintTables[i];
-			for (int w = 0; w < TINT_WORDS; w++) {
-				long word = 0L;
-				for (int c = w << 6, end = Math.min(BOX_PLANE, c + 64); c < end; c++) {
-					if (table[c] != TINT_UNSET) {
-						word |= 1L << c;
-					}
-				}
-				out.putLong(word);
-			}
-			for (int c = 0; c < BOX_PLANE; c++) {
-				if (table[c] != TINT_UNSET) {
-					out.put(fastTintY[i][c]);
-					tints = mix(tints, table[c]);
-				}
-			}
-		}
-		tintHash = tints;
+		tints.write(out);
 	}
 
 	public long lightHash() {
@@ -571,7 +474,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 	}
 
 	public long tintHash() {
-		return tintHash;
+		return tints.hash();
 	}
 
 	/** Reads what {@link #writeReads} wrote and compares the same places in the live world. */
@@ -585,27 +488,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		if (hashOuter(outerBits) != outer || hashLight(lightBits) != light) {
 			return false;
 		}
-		long tints = 1L;
-		long[] columns = new long[TINT_WORDS];
-		for (int n = in.get(); n > 0; n--) {
-			int id = in.get();
-			ColorResolver resolver = SliceReads.resolver(id);
-			if (resolver == null) {
-				return false;
-			}
-			tints = mix(tints, id);
-			for (int w = 0; w < TINT_WORDS; w++) {
-				columns[w] = in.getLong();
-			}
-			for (int w = 0; w < TINT_WORDS; w++) {
-				for (long left = columns[w]; left != 0L; left &= left - 1L) {
-					int c = (w << 6) + Long.numberOfTrailingZeros(left);
-					tintPos.set(minBoxX + c / BOX_SIZE, minBoxY + in.get(), minBoxZ + c % BOX_SIZE);
-					tints = mix(tints, getBlockTint(tintPos, resolver));
-				}
-			}
-		}
-		return tints == tint;
+		return tints.matches(in, tint);
 	}
 
 	private long hashLight(long[] bits) {
@@ -634,7 +517,7 @@ public final class ButterSectionSlice implements BlockAndTintGetter {
 		return h;
 	}
 
-	private static long mix(long hash, long value) {
+	static long mix(long hash, long value) {
 		long h = (hash ^ value) * 0x9E3779B97F4A7C15L;
 		h ^= h >>> 32;
 		h *= 0xD6E8FEB86659FD93L;

@@ -136,10 +136,10 @@ public final class CompactTerrainCodec {
 			d[i] = now[i] - (start != null && i < start.length ? start[i] : 0L);
 		}
 		String state = active
-			? "ativo, " + STRIDE + " B por vértice (vanilla: " + SRC_STRIDE + " B)"
-			: (TRIPPED.get() ? "desligado após erro, " : "desligado, ") + SRC_STRIDE + " B por vértice";
+			? "on, " + STRIDE + " B per vertex (vanilla: " + SRC_STRIDE + " B)"
+			: (TRIPPED.get() ? "off after an error, " : "off, ") + SRC_STRIDE + " B per vertex";
 		return String.format(java.util.Locale.ROOT,
-			"Vértices compactos do terreno -> %s | convertidos nas workers: %d | na thread de render: %d | expandidos de volta: %d | fora da faixa (presos): %d | enviados à GPU: %.1f MB | economizados: %.1f MB%n",
+			"Compact terrain vertices -> %s | converted on the workers: %d | on the render thread: %d | expanded back: %d | out of range (clamped): %d | sent to the GPU: %.1f MB | saved: %.1f MB%n",
 			state, d[0], d[1], d[2], d[3], d[4] / 1048576.0, d[5] / 1048576.0);
 	}
 

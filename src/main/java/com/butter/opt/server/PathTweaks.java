@@ -144,15 +144,15 @@ public final class PathTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Pathfinding -> feito pelo Lithium" + System.lineSeparator();
+			return "Pathfinding -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Pathfinding -> desligado" + System.lineSeparator();
+			return "Pathfinding -> off" + System.lineSeparator();
 		}
 		long skips = sectionSkips - start[1];
 		long fallbacks = neighborFallbacks - start[2];
 		long total = skips + fallbacks;
-		return String.format(Locale.ROOT, "Pathfinding -> %d tipos de bloco pelo cache do estado, vizinhos pulados por seção em %d de %d nós (%.0f%%)%n",
+		return String.format(Locale.ROOT, "Pathfinding -> %d block types from the state's cache, neighbours skipped by section in %d of %d nodes (%.0f%%)%n",
 			stateHits - start[0], skips, total, total == 0 ? 0.0 : skips * 100.0 / total);
 	}
 

@@ -139,15 +139,15 @@ public final class SolidEntityIndex {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Colisão entre entidades -> feito pelo Lithium" + System.lineSeparator();
+			return "Entity collision -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return NAMES_OK ? "Colisão entre entidades -> desligado" + System.lineSeparator()
-				: "Colisão entre entidades -> indisponível (nomes de método não encontrados)" + System.lineSeparator();
+			return NAMES_OK ? "Entity collision -> off" + System.lineSeparator()
+				: "Entity collision -> unavailable (method names not found)" + System.lineSeparator();
 		}
 		long fast = fastQueries - start[0];
 		long vanilla = vanillaQueries - start[1];
-		return String.format(Locale.ROOT, "Colisão entre entidades -> %d buscas só nas entidades sólidas, %d pelo caminho vanilla (barcos, carrinhos e afins)%n",
+		return String.format(Locale.ROOT, "Entity collision -> %d searches only among solid entities, %d the vanilla way (boats, minecarts and the like)%n",
 			fast, vanilla);
 	}
 }

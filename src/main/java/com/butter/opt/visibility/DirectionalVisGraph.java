@@ -121,43 +121,6 @@ public final class DirectionalVisGraph {
 		return set;
 	}
 
-	/**
-	 * Returns a 6-bit mask of directions pointing away from (or level with) the camera section.
-	 * Sections within 2 sections of the camera allow all directions so nearby geometry and caves stay seamless.
-	 */
-	public static int outwardDirectionMask(
-		int secX,
-		int secY,
-		int secZ,
-		int camSecX,
-		int camSecY,
-		int camSecZ
-	) {
-		int dx = secX - camSecX;
-		int dy = secY - camSecY;
-		int dz = secZ - camSecZ;
-		if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && Math.abs(dz) <= 2) {
-			return BitwiseVisibilityMask.ALL_FACES_6BIT;
-		}
-		int mask = BitwiseVisibilityMask.ALL_FACES_6BIT;
-		if (dx > 1) {
-			mask &= ~WEST_BIT;
-		} else if (dx < -1) {
-			mask &= ~EAST_BIT;
-		}
-		if (dy > 1) {
-			mask &= ~DOWN_BIT;
-		} else if (dy < -1) {
-			mask &= ~UP_BIT;
-		}
-		if (dz > 1) {
-			mask &= ~NORTH_BIT;
-		} else if (dz < -1) {
-			mask &= ~SOUTH_BIT;
-		}
-		return mask;
-	}
-
 	private static int floodFillComponent(byte[] grid, int[] queue, int startIdx) {
 		int head = 0;
 		int tail = 0;

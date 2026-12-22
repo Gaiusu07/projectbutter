@@ -124,8 +124,7 @@ public final class VulkanBufferArena {
 				result = new Segment(allocOffset, needed, true);
 			} else {
 				freeList.remove(bestIndex);
-				free.reused = true;
-				result = free;
+				result = new Segment(allocOffset, free.capacity, true);
 			}
 			allocatedList.add(result);
 			activeSegments.incrementAndGet();
@@ -164,13 +163,12 @@ public final class VulkanBufferArena {
 			return;
 		}
 		synchronized (lock) {
-			if (gpuBuffer == null || segment.offset + segment.capacity > capacityBytes) {
+			// Freed before, or the buffer was given up since: the place may belong to another section by now.
+			if (gpuBuffer == null || !allocatedList.remove(segment)) {
 				return;
 			}
-			if (allocatedList.remove(segment)) {
-				usedBytes = Math.max(0, usedBytes - segment.capacity);
-				changes++;
-			}
+			usedBytes = Math.max(0, usedBytes - segment.capacity);
+			changes++;
 			activeSegments.updateAndGet(v -> Math.max(0, v - 1));
 			insertAndCoalesceLocked(segment, true);
 		}

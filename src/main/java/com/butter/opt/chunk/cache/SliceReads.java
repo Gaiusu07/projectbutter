@@ -5,11 +5,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ColorResolver;
 
 /**
- * Implemented by {@code RenderSectionRegion}: a biome colour straight from the level, skipping the
- * region's own per-column table (the section snapshot already keeps one).
+ * Implemented by {@code RenderSectionRegion}: biome colours of its level.
  */
 public interface SliceReads {
 	int butter$levelTint(BlockPos pos, ColorResolver resolver);
+
+	/** See {@link com.butter.opt.chunk.BiomeColorBlend#markMixedColumns}. */
+	void butter$markMixedColumns(int minX, int minY, int minZ, int size, long[] mixed);
 
 	/** Stable number of a vanilla colour resolver, or -1 for one of a mod. */
 	static int resolverId(ColorResolver resolver) {

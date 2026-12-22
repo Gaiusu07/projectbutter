@@ -84,17 +84,17 @@ public final class ServerTweaks {
 
 	public static String statsText(long[] start) {
 		if (LITHIUM) {
-			return "Servidor integrado -> feito pelo Lithium" + System.lineSeparator();
+			return "Integrated server -> done by Lithium" + System.lineSeparator();
 		}
 		if (settings() == null) {
-			return "Servidor integrado -> desligado" + System.lineSeparator();
+			return "Integrated server -> off" + System.lineSeparator();
 		}
 		long updates = blockUpdates - start[0];
 		long vanilla = mobsVanilla - start[1];
 		long checked = mobsChecked - start[2];
 		return String.format(Locale.ROOT,
-			"Servidor integrado -> travas de chunk %s; %d atualizações de bloco checaram %d mobs em vez de %d; %d buscas de POI de aldeão puladas; %d cópias rápidas da lista de entidades%n",
-			noLocks == 1 ? "desligadas" : (noLocks == 2 ? "mantidas" : "ainda não usadas"),
+			"Integrated server -> chunk locks %s; %d block updates checked %d mobs instead of %d; %d villager POI searches skipped; %d quick copies of the entity list%n",
+			noLocks == 1 ? "off" : (noLocks == 2 ? "kept" : "not used yet"),
 			updates, checked, vanilla, poiScansSkipped - start[3], tickListClones - start[4]);
 	}
 }

@@ -14,8 +14,8 @@ import java.util.Map;
 
 /**
  * Cost and savings per mod (registry namespace) for entities and block entities: time spent
- * ticking, extracting and submitting them, and how many Butter culled or throttled. Cumulative
- * since the session started; subtract two {@link #snapshot()}s for a window ({@code /butter bench}).
+ * ticking, extracting and submitting them, and how many Butter culled. Filled only during {@code /butter bench} or with
+ * diagnostics on; subtract two {@link #snapshot()}s for a window.
  */
 public final class ModCostTracker {
 	public static final int ENTITY_TICK_NANOS = 0;
@@ -24,11 +24,8 @@ public final class ModCostTracker {
 	public static final int BE_SUBMIT_NANOS = 3;
 	public static final int ENTITY_RENDER_CULLED = 4;
 	public static final int ENTITY_TICK_SKIPPED = 5;
-	public static final int ENTITY_THROTTLED = 6;
-	public static final int BE_CULLED = 7;
-	public static final int BE_SUBMITS = 8;
-	public static final int ENTITY_EXTRACTS = 9;
-	private static final int FIELDS = 10;
+	public static final int BE_CULLED = 6;
+	private static final int FIELDS = 7;
 
 	private static final ModCostTracker INSTANCE = new ModCostTracker();
 
@@ -56,8 +53,11 @@ public final class ModCostTracker {
 		row[field] += amount;
 	}
 
-	public void increment(Object type, int field) {
-		add(type, field, 1L);
+	/** Adds one, if anything is going to read it: this runs for every culled entity of every frame. */
+	public static void count(Object type, int field) {
+		if (ButterMetrics.getInstance().isSubsystemTimingActive()) {
+			INSTANCE.add(type, field, 1L);
+		}
 	}
 
 	/** Per-mod totals so far. */
@@ -97,7 +97,7 @@ public final class ModCostTracker {
 		}
 
 		public long savedCount() {
-			return v[ENTITY_RENDER_CULLED] + v[ENTITY_TICK_SKIPPED] + v[ENTITY_THROTTLED] + v[BE_CULLED];
+			return v[ENTITY_RENDER_CULLED] + v[ENTITY_TICK_SKIPPED] + v[BE_CULLED];
 		}
 	}
 
@@ -140,14 +140,14 @@ public final class ModCostTracker {
 				return "";
 			}
 			StringBuilder sb = new StringBuilder();
-			sb.append(String.format(Locale.ROOT, "Custo por mod (ms no bench: tick entid. | extração entid. | extração BE | submit BE ; Butter: BE cortadas | entid. cortadas | ticks pulados | entid. reduzidas)%n"));
+			sb.append(String.format(Locale.ROOT, "Cost per mod (ms in this run: entity ticks | entity extraction | block entity extraction | block entity submit ; Butter: block entities culled | entities culled | entity ticks skipped)%n"));
 			for (ModRow r : rows) {
 				sb.append(String.format(Locale.ROOT,
-					"  %-28s %8.1f ms total (%.3f ms/frame) | %.1f | %.1f | %.1f | %.1f ; %d | %d | %d | %d%n",
+					"  %-28s %8.1f ms total (%.3f ms/frame) | %.1f | %.1f | %.1f | %.1f ; %d | %d | %d%n",
 					r.namespace(), r.totalNanos() / 1e6, frames > 0 ? r.totalNanos() / 1e6 / frames : 0.0,
 					r.get(ENTITY_TICK_NANOS) / 1e6, r.get(ENTITY_EXTRACT_NANOS) / 1e6,
 					r.get(BE_EXTRACT_NANOS) / 1e6, r.get(BE_SUBMIT_NANOS) / 1e6,
-					r.get(BE_CULLED), r.get(ENTITY_RENDER_CULLED), r.get(ENTITY_TICK_SKIPPED), r.get(ENTITY_THROTTLED)));
+					r.get(BE_CULLED), r.get(ENTITY_RENDER_CULLED), r.get(ENTITY_TICK_SKIPPED)));
 			}
 			return sb.toString();
 		}

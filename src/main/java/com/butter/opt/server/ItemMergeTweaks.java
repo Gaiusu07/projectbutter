@@ -39,12 +39,12 @@ public final class ItemMergeTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Junção de itens -> feito pelo Lithium" + System.lineSeparator();
+			return "Item merging -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Junção de itens -> desligado" + System.lineSeparator();
+			return "Item merging -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Junção de itens -> %d buscas, %d vizinhos de outro item descartados cedo%n",
+		return String.format(Locale.ROOT, "Item merging -> %d searches, %d neighbours of another item ruled out early%n",
 			searches - start[0], neighboursSkipped - start[1]);
 	}
 }

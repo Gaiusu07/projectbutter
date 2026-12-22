@@ -9,8 +9,8 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Settings that change the geometry built for sections (leaf faces, facing groups). When one
- * changes, every section is rebuilt so the world never mixes old and new meshes.
+ * Settings that change the geometry built for sections (leaf faces, facing groups, hidden faces, lighting of mod
+ * models). When one changes, every section is rebuilt so the world never mixes old and new meshes.
  *
  * Leaf modes: OFF draws every face between leaves (vanilla fancy). FAST hides all of them, so a
  * canopy is a hollow shell and the trunk shows through the outer cutout. SMART hides a face between
@@ -27,8 +27,8 @@ public final class LeafFaceCulling {
 	/** Read on chunk build workers for every leaf face; plain volatile flags. */
 	public static volatile boolean enabled = false;
 	public static volatile int mode = MODE_OFF;
-	private static boolean lastFacing = true;
-	private static volatile boolean lastLean = true;
+	/** The other settings that shape a mesh, as {@link #shapeOf} packs them. */
+	private static int shape;
 	private static boolean installed = false;
 
 	private LeafFaceCulling() {
@@ -64,15 +64,23 @@ public final class LeafFaceCulling {
 		return behind != null && (behind.getBlock() instanceof LeavesBlock || behind.isSolidRender());
 	}
 
+	private static int shapeOf(ButterConfig config) {
+		int bits = 1;
+		bits = bits << 1 | (config.visibility.directionalFaceCulling ? 1 : 0);
+		bits = bits << 1 | (config.vulkanChunk.leanMeshCulling ? 1 : 0);
+		bits = bits << 1 | (config.vulkanChunk.omitOccludedConnectedFaces ? 1 : 0);
+		bits = bits << 1 | (config.vulkanChunk.opaqueTranslucentToSolid ? 1 : 0);
+		bits = bits << 1 | (config.vulkanChunk.fastPrimitiveCubeMesher ? 1 : 0);
+		return bits << 1 | (config.vulkanChunk.frapiButterLighting ? 1 : 0);
+	}
+
 	private static void apply(ButterConfig config, boolean rebuildOnChange) {
 		int leaves = config.general.modEnabled ? config.visibility.leafCullingMode : MODE_OFF;
-		boolean facing = config.general.modEnabled && config.visibility.directionalFaceCulling;
-		boolean lean = config.general.modEnabled && config.vulkanChunk.leanMeshCulling;
-		boolean changed = leaves != mode || facing != lastFacing || lean != lastLean;
+		int newShape = config.general.modEnabled ? shapeOf(config) : 0;
+		boolean changed = leaves != mode || newShape != shape;
 		mode = leaves;
 		enabled = leaves == MODE_FAST;
-		lastFacing = facing;
-		lastLean = lean;
+		shape = newShape;
 		if (changed && rebuildOnChange) {
 			Minecraft mc = Minecraft.getInstance();
 			if (mc != null) {

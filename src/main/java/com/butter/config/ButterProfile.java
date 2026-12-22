@@ -6,33 +6,22 @@ import net.minecraft.network.chat.Component;
  * Built-in optimization presets plus custom manual mode.
  */
 public enum ButterProfile {
-	CONSERVATIVE("Conservador", "Foco em estabilidade máxima e compatibilidade visual.",
-		"butter.profile.conservative", "butter.profile.conservative.desc"),
-	BALANCED("Balanceado", "Equilíbrio recomendado entre ganho de FPS e fidelidade visual.",
-		"butter.profile.balanced", "butter.profile.balanced.desc"),
-	AGGRESSIVE("Agressivo", "Máximo desempenho para cenários pesados e modpacks.",
-		"butter.profile.aggressive", "butter.profile.aggressive.desc"),
-	CUSTOM("Personalizado", "Configuração ajustada manualmente.",
-		"butter.profile.custom", "butter.profile.custom.desc");
+	CONSERVATIVE("Conservative", "butter.profile.conservative"),
+	BALANCED("Balanced", "butter.profile.balanced"),
+	AGGRESSIVE("Aggressive", "butter.profile.aggressive"),
+	CUSTOM("Custom", "butter.profile.custom");
 
 	private final String displayName;
-	private final String description;
 	private final String translationKey;
-	private final String descriptionKey;
 
-	ButterProfile(String displayName, String description, String translationKey, String descriptionKey) {
+	ButterProfile(String displayName, String translationKey) {
 		this.displayName = displayName;
-		this.description = description;
 		this.translationKey = translationKey;
-		this.descriptionKey = descriptionKey;
 	}
 
+	/** For the log and the benchmark reports; the menu shows {@link #getDisplayNameComponent()}. */
 	public String getDisplayName() {
 		return displayName;
-	}
-
-	public String getDescription() {
-		return description;
 	}
 
 	public Component getDisplayNameComponent() {
@@ -40,6 +29,6 @@ public enum ButterProfile {
 	}
 
 	public Component getDescriptionComponent() {
-		return Component.translatable(descriptionKey);
+		return Component.translatable(translationKey + ".desc");
 	}
 }

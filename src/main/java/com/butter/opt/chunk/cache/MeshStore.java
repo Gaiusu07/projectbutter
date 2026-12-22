@@ -39,7 +39,7 @@ import java.util.zip.CRC32C;
  * has not been read yet simply holds nothing.
  */
 final class MeshStore {
-	private static final int MAGIC = 0x42544D31; // "BTM1"
+	private static final int MAGIC = 0x42544D32; // "BTM2"
 	private static final int HEADER = 4 + 8 + 4 + 4 + 8;
 	private static final int ENTRY_HEADER = 8 * 6 + 4 * 3;
 	private static final int MAX_FILE = 256 << 20;

@@ -86,13 +86,10 @@ public class ButterConfig {
 			learning.aggressiveness = LearningAggressiveness.MEDIUM;
 		}
 
-		vulkanChunk.maxChunkBuildsPerFrame = clampInt(vulkanChunk.maxChunkBuildsPerFrame, 1, 16);
 		vulkanChunk.lodStartChunks = clampInt(vulkanChunk.lodStartChunks, 6, 64);
 		vulkanChunk.maxChunkUploadsPerFrame = clampInt(vulkanChunk.maxChunkUploadsPerFrame, 1, 16);
 		vulkanChunk.translucencySortThreshold = clampDouble(vulkanChunk.translucencySortThreshold, 0.1, 4.0);
 
-		visibility.belowCameraRangeBlocks = clampInt(visibility.belowCameraRangeBlocks, 0, 128);
-		visibility.aboveCameraRangeBlocks = clampInt(visibility.aboveCameraRangeBlocks, 0, 128);
 		visibility.belowFeetVisibilityRadius = clampInt(visibility.belowFeetVisibilityRadius, 4, 32);
 		visibility.caveCullingMargin = clampInt(visibility.caveCullingMargin, 0, 32);
 		visibility.leafCullingMode = clampInt(visibility.leafCullingMode, 0, 2);
@@ -102,12 +99,9 @@ public class ButterConfig {
 		if (quality.hudThrottleExcludedMods == null) {
 			quality.hudThrottleExcludedMods = "";
 		}
-		visibility.hysteresisSensitivity = clampDouble(visibility.hysteresisSensitivity, 0.05, 1.00);
 
 		modpackEntities.blockEntityRenderDistance = clampInt(modpackEntities.blockEntityRenderDistance, 16, 256);
 		modpackEntities.entityCullDistance = clampInt(modpackEntities.entityCullDistance, 16, 256);
-		modpackEntities.entityThrottleDistance = clampInt(modpackEntities.entityThrottleDistance, 12, 128);
-		modpackEntities.entityThrottleInterval = clampInt(modpackEntities.entityThrottleInterval, 2, 8);
 		modpackEntities.occlusionCullingMinDistance = clampInt(modpackEntities.occlusionCullingMinDistance, 8, 128);
 		modpackEntities.visualRebuildDebounceTicks = clampInt(modpackEntities.visualRebuildDebounceTicks, 1, 10);
 		if (modpackEntities.excludedBlockEntityNamespaces == null) {
@@ -129,8 +123,6 @@ public class ButterConfig {
 		pacing.chunkBudgetPercent = clampInt(pacing.chunkBudgetPercent, 10, 70);
 		pacing.maxMeshUploadMsPerFrame = clampDouble(pacing.maxMeshUploadMsPerFrame, 2.0, 16.0);
 
-		quality.animatedTextureDistance = clampInt(quality.animatedTextureDistance, 8, 128);
-		quality.offscreenAnimationDivisor = clampInt(quality.offscreenAnimationDivisor, 0, 16);
 		quality.terrainFogMultiplier = clampDouble(quality.terrainFogMultiplier, 0.25, 3.0);
 		quality.underwaterFogMultiplier = clampDouble(quality.underwaterFogMultiplier, 0.25, 3.0);
 		quality.weatherParticleDensity = clampDouble(quality.weatherParticleDensity, 0.0, 1.0);
@@ -138,7 +130,6 @@ public class ButterConfig {
 		quality.zoomSmoothness = clampDouble(quality.zoomSmoothness, 0.05, 1.00);
 
 		learning.learningRate = clampDouble(learning.learningRate, 0.01, 0.50);
-		learning.adaptationWindowSeconds = clampInt(learning.adaptationWindowSeconds, 3, 60);
 	}
 
 	/**
@@ -158,7 +149,6 @@ public class ButterConfig {
 			case CONSERVATIVE -> {
 				vulkanChunk.vulkanPipelineEnabled = true;
 				vulkanChunk.optimizeChunkMeshUploads = true;
-				vulkanChunk.vulkanAsyncStaging = false;
 				vulkanChunk.compactVertexLayout = true;
 				vulkanChunk.compactTerrainVertexFormat = true;
 				vulkanChunk.compactTerrainMesher = true;
@@ -167,20 +157,13 @@ public class ButterConfig {
 				vulkanChunk.fastPrimitiveCubeMesher = true;
 				vulkanChunk.asyncTranslucencySort = true;
 				vulkanChunk.translucencySortThreshold = 0.3;
-				vulkanChunk.maxChunkBuildsPerFrame = 6;
 				vulkanChunk.maxChunkUploadsPerFrame = 6;
-				vulkanChunk.prioritizeNearChunks = true;
 				vulkanChunk.deferDistantChunkMeshing = false;
 
 				visibility.viewDrivenTraversal = true;
 				visibility.bitwiseVisibilityGraph = true;
-				visibility.belowCameraRangeBlocks = 24;
-				visibility.aboveCameraRangeBlocks = 64;
 				visibility.belowFeetMeshGenerationCut = false;
 				visibility.belowFeetVisibilityRadius = 20;
-				visibility.openingPortalExpansion = true;
-				visibility.dynamicFrustumHysteresis = false;
-				visibility.hysteresisSensitivity = 0.20;
 
 				modpackEntities.modpackAutoCompat = true;
 				modpackEntities.debounceMachineVisualRebuilds = true;
@@ -189,23 +172,16 @@ public class ButterConfig {
 				modpackEntities.cacheSectionBiomeLightBlend = true;
 				modpackEntities.blockEntityDistanceCulling = true;
 				modpackEntities.blockEntityRenderDistance = 96;
-				modpackEntities.entityTickThrottling = false;
 				modpackEntities.scaleEntityDistanceWithRenderDistance = true;
-				modpackEntities.entityThrottleDistance = 48;
-				modpackEntities.entityThrottleInterval = 2;
 				modpackEntities.entityCullDistance = 96;
 				modpackEntities.skipInvisibleEntityUpdates = false;
 
 				pacing.adaptiveFramePacing = true;
 				pacing.targetFrameTimeMs = 16.6;
-				pacing.smoothFrametimeSpikes = true;
 				pacing.deferCosmeticParticlesOverBudget = false;
 				pacing.chunkBudgetPercent = 45;
 				pacing.maxMeshUploadMsPerFrame = 6.0;
 
-				quality.smartTextureAnimationCulling = true;
-				quality.animatedTextureDistance = 80;
-				quality.offscreenAnimationDivisor = 2;
 				quality.terrainFogMultiplier = 1.0;
 				quality.underwaterFogMultiplier = 1.0;
 				quality.weatherParticleDensity = 1.0;
@@ -219,13 +195,11 @@ public class ButterConfig {
 				learning.adaptiveLearningEnabled = false;
 				learning.aggressiveness = LearningAggressiveness.LOW;
 				learning.learningRate = 0.10;
-				learning.adaptationWindowSeconds = 15;
 				learning.persistLearnedWeights = true;
 			}
 			case BALANCED -> {
 				vulkanChunk.vulkanPipelineEnabled = true;
 				vulkanChunk.optimizeChunkMeshUploads = true;
-				vulkanChunk.vulkanAsyncStaging = true;
 				vulkanChunk.compactVertexLayout = true;
 				vulkanChunk.compactTerrainVertexFormat = true;
 				vulkanChunk.compactTerrainMesher = true;
@@ -234,20 +208,13 @@ public class ButterConfig {
 				vulkanChunk.fastPrimitiveCubeMesher = true;
 				vulkanChunk.asyncTranslucencySort = true;
 				vulkanChunk.translucencySortThreshold = 0.5;
-				vulkanChunk.maxChunkBuildsPerFrame = 4;
 				vulkanChunk.maxChunkUploadsPerFrame = 4;
-				vulkanChunk.prioritizeNearChunks = true;
 				vulkanChunk.deferDistantChunkMeshing = true;
 
 				visibility.viewDrivenTraversal = true;
 				visibility.bitwiseVisibilityGraph = true;
-				visibility.belowCameraRangeBlocks = 12;
-				visibility.aboveCameraRangeBlocks = 48;
 				visibility.belowFeetMeshGenerationCut = true;
 				visibility.belowFeetVisibilityRadius = 12;
-				visibility.openingPortalExpansion = true;
-				visibility.dynamicFrustumHysteresis = true;
-				visibility.hysteresisSensitivity = 0.35;
 
 				modpackEntities.modpackAutoCompat = true;
 				modpackEntities.debounceMachineVisualRebuilds = true;
@@ -256,23 +223,16 @@ public class ButterConfig {
 				modpackEntities.cacheSectionBiomeLightBlend = true;
 				modpackEntities.blockEntityDistanceCulling = true;
 				modpackEntities.blockEntityRenderDistance = 64;
-				modpackEntities.entityTickThrottling = true;
 				modpackEntities.scaleEntityDistanceWithRenderDistance = true;
-				modpackEntities.entityThrottleDistance = 32;
-				modpackEntities.entityThrottleInterval = 3;
 				modpackEntities.entityCullDistance = 72;
 				modpackEntities.skipInvisibleEntityUpdates = true;
 
 				pacing.adaptiveFramePacing = true;
 				pacing.targetFrameTimeMs = 16.6;
-				pacing.smoothFrametimeSpikes = true;
 				pacing.deferCosmeticParticlesOverBudget = true;
 				pacing.chunkBudgetPercent = 35;
 				pacing.maxMeshUploadMsPerFrame = 4.0;
 
-				quality.smartTextureAnimationCulling = true;
-				quality.animatedTextureDistance = 48;
-				quality.offscreenAnimationDivisor = 6;
 				quality.terrainFogMultiplier = 1.0;
 				quality.underwaterFogMultiplier = 1.0;
 				quality.weatherParticleDensity = 1.0;
@@ -286,13 +246,11 @@ public class ButterConfig {
 				learning.adaptiveLearningEnabled = true;
 				learning.aggressiveness = LearningAggressiveness.MEDIUM;
 				learning.learningRate = 0.15;
-				learning.adaptationWindowSeconds = 10;
 				learning.persistLearnedWeights = true;
 			}
 			case AGGRESSIVE -> {
 				vulkanChunk.vulkanPipelineEnabled = true;
 				vulkanChunk.optimizeChunkMeshUploads = true;
-				vulkanChunk.vulkanAsyncStaging = true;
 				vulkanChunk.compactVertexLayout = true;
 				vulkanChunk.compactTerrainVertexFormat = true;
 				vulkanChunk.compactTerrainMesher = true;
@@ -301,20 +259,13 @@ public class ButterConfig {
 				vulkanChunk.fastPrimitiveCubeMesher = true;
 				vulkanChunk.asyncTranslucencySort = true;
 				vulkanChunk.translucencySortThreshold = 1.0;
-				vulkanChunk.maxChunkBuildsPerFrame = 2;
 				vulkanChunk.maxChunkUploadsPerFrame = 2;
-				vulkanChunk.prioritizeNearChunks = true;
 				vulkanChunk.deferDistantChunkMeshing = true;
 
 				visibility.viewDrivenTraversal = true;
 				visibility.bitwiseVisibilityGraph = true;
-				visibility.belowCameraRangeBlocks = 4;
-				visibility.aboveCameraRangeBlocks = 32;
 				visibility.belowFeetMeshGenerationCut = true;
 				visibility.belowFeetVisibilityRadius = 8;
-				visibility.openingPortalExpansion = true;
-				visibility.dynamicFrustumHysteresis = true;
-				visibility.hysteresisSensitivity = 0.65;
 
 				modpackEntities.modpackAutoCompat = true;
 				modpackEntities.debounceMachineVisualRebuilds = true;
@@ -323,23 +274,16 @@ public class ButterConfig {
 				modpackEntities.cacheSectionBiomeLightBlend = true;
 				modpackEntities.blockEntityDistanceCulling = true;
 				modpackEntities.blockEntityRenderDistance = 40;
-				modpackEntities.entityTickThrottling = true;
 				modpackEntities.scaleEntityDistanceWithRenderDistance = true;
-				modpackEntities.entityThrottleDistance = 20;
-				modpackEntities.entityThrottleInterval = 4;
 				modpackEntities.entityCullDistance = 48;
 				modpackEntities.skipInvisibleEntityUpdates = true;
 
 				pacing.adaptiveFramePacing = true;
 				pacing.targetFrameTimeMs = 8.3;
-				pacing.smoothFrametimeSpikes = true;
 				pacing.deferCosmeticParticlesOverBudget = true;
 				pacing.chunkBudgetPercent = 25;
 				pacing.maxMeshUploadMsPerFrame = 2.5;
 
-				quality.smartTextureAnimationCulling = true;
-				quality.animatedTextureDistance = 24;
-				quality.offscreenAnimationDivisor = 0;
 				quality.terrainFogMultiplier = 1.0;
 				quality.underwaterFogMultiplier = 1.0;
 				quality.weatherParticleDensity = 0.5;
@@ -353,7 +297,6 @@ public class ButterConfig {
 				learning.adaptiveLearningEnabled = true;
 				learning.aggressiveness = LearningAggressiveness.HIGH;
 				learning.learningRate = 0.25;
-				learning.adaptationWindowSeconds = 6;
 				learning.persistLearnedWeights = true;
 			}
 			case CUSTOM -> {
@@ -448,7 +391,6 @@ public class ButterConfig {
 		public boolean avoidDuplicateModWork = true;
 		public boolean lowOverheadMode = false;
 		public ButterProfile profile = ButterProfile.BALANCED;
-		public boolean debugLogging = false;
 		public boolean replaceVideoSettingsButton = true;
 		public FpsHudMode fpsHudMode = FpsHudMode.SIMPLE;
 		public FpsHudPosition fpsHudPosition = FpsHudPosition.TOP_LEFT;
@@ -474,7 +416,6 @@ public class ButterConfig {
 			copy.avoidDuplicateModWork = this.avoidDuplicateModWork;
 			copy.lowOverheadMode = this.lowOverheadMode;
 			copy.profile = this.profile;
-			copy.debugLogging = this.debugLogging;
 			copy.replaceVideoSettingsButton = this.replaceVideoSettingsButton;
 			copy.fpsHudMode = this.fpsHudMode;
 			copy.fpsHudPosition = this.fpsHudPosition;
@@ -493,7 +434,6 @@ public class ButterConfig {
 	public static class VulkanChunkSettings {
 		public boolean vulkanPipelineEnabled = true;
 		public boolean optimizeChunkMeshUploads = true;
-		public boolean vulkanAsyncStaging = true;
 		public boolean compactVertexLayout = true;
 		public boolean compactTerrainVertexFormat = true;
 		public boolean compactTerrainMesher = true;
@@ -514,9 +454,7 @@ public class ButterConfig {
 		/** New regions start at a size learned from regions at the same height, and grow slower past the typical size. */
 		public boolean learnedRegionSizes = true;
 		public double translucencySortThreshold = 0.5;
-		public int maxChunkBuildsPerFrame = 4;
 		public int maxChunkUploadsPerFrame = 4;
-		public boolean prioritizeNearChunks = true;
 		public boolean deferDistantChunkMeshing = true;
 		/** Mesh sections at least lodStartChunks away as 2x1x2 cells, without plants (distant detail level). */
 		public boolean distantChunkLod = true;
@@ -533,7 +471,6 @@ public class ButterConfig {
 			VulkanChunkSettings copy = new VulkanChunkSettings();
 			copy.vulkanPipelineEnabled = this.vulkanPipelineEnabled;
 			copy.optimizeChunkMeshUploads = this.optimizeChunkMeshUploads;
-			copy.vulkanAsyncStaging = this.vulkanAsyncStaging;
 			copy.compactVertexLayout = this.compactVertexLayout;
 			copy.compactTerrainVertexFormat = this.compactTerrainVertexFormat;
 			copy.compactTerrainMesher = this.compactTerrainMesher;
@@ -548,9 +485,7 @@ public class ButterConfig {
 			copy.threadedDrawList = this.threadedDrawList;
 			copy.learnedRegionSizes = this.learnedRegionSizes;
 			copy.translucencySortThreshold = this.translucencySortThreshold;
-			copy.maxChunkBuildsPerFrame = this.maxChunkBuildsPerFrame;
 			copy.maxChunkUploadsPerFrame = this.maxChunkUploadsPerFrame;
-			copy.prioritizeNearChunks = this.prioritizeNearChunks;
 			copy.deferDistantChunkMeshing = this.deferDistantChunkMeshing;
 			copy.distantChunkLod = this.distantChunkLod;
 			copy.lodStartChunks = this.lodStartChunks;
@@ -565,8 +500,6 @@ public class ButterConfig {
 	public static class VisibilitySettings {
 		public boolean viewDrivenTraversal = true;
 		public boolean bitwiseVisibilityGraph = true;
-		public int belowCameraRangeBlocks = 12;
-		public int aboveCameraRangeBlocks = 48;
 		public boolean belowFeetMeshGenerationCut = true;
 		public int belowFeetVisibilityRadius = 12;
 		/** Outdoors, hide sections buried below the surface of their neighbourhood (caves, ores, tunnels). */
@@ -589,18 +522,13 @@ public class ButterConfig {
 		public int leafCullingMode = 1;
 		/** Let an external shader's shadow pass ask Butter to skip faces turned away (off: every face is drawn). */
 		public boolean shadowPassFaceCulling = false;
-		public boolean openingPortalExpansion = true;
-		public boolean dynamicFrustumHysteresis = true;
 		/** Box visibility uses JOML testAab (same answer, fewer operations). */
 		public boolean fastFrustumBoxTest = true;
-		public double hysteresisSensitivity = 0.35;
 
 		public VisibilitySettings copy() {
 			VisibilitySettings copy = new VisibilitySettings();
 			copy.viewDrivenTraversal = this.viewDrivenTraversal;
 			copy.bitwiseVisibilityGraph = this.bitwiseVisibilityGraph;
-			copy.belowCameraRangeBlocks = this.belowCameraRangeBlocks;
-			copy.aboveCameraRangeBlocks = this.aboveCameraRangeBlocks;
 			copy.belowFeetMeshGenerationCut = this.belowFeetMeshGenerationCut;
 			copy.belowFeetVisibilityRadius = this.belowFeetVisibilityRadius;
 			copy.surfaceCaveCulling = this.surfaceCaveCulling;
@@ -613,10 +541,7 @@ public class ButterConfig {
 			copy.fogSectionCulling = this.fogSectionCulling;
 			copy.leafCullingMode = this.leafCullingMode;
 			copy.shadowPassFaceCulling = this.shadowPassFaceCulling;
-			copy.openingPortalExpansion = this.openingPortalExpansion;
-			copy.dynamicFrustumHysteresis = this.dynamicFrustumHysteresis;
 			copy.fastFrustumBoxTest = this.fastFrustumBoxTest;
-			copy.hysteresisSensitivity = this.hysteresisSensitivity;
 			return copy;
 		}
 	}
@@ -638,10 +563,7 @@ public class ButterConfig {
 		public List<String> excludedBlockEntityNamespaces = new ArrayList<>();
 		public boolean blockEntityDistanceCulling = true;
 		public int blockEntityRenderDistance = 64;
-		public boolean entityTickThrottling = true;
 		public boolean scaleEntityDistanceWithRenderDistance = true;
-		public int entityThrottleDistance = 32;
-		public int entityThrottleInterval = 3;
 		public int entityCullDistance = 72;
 		public boolean skipInvisibleEntityUpdates = true;
 		/** Skip the client tick and rendering of distant entities hidden behind terrain (occlusion graph). */
@@ -672,10 +594,7 @@ public class ButterConfig {
 				: new ArrayList<>();
 			copy.blockEntityDistanceCulling = this.blockEntityDistanceCulling;
 			copy.blockEntityRenderDistance = this.blockEntityRenderDistance;
-			copy.entityTickThrottling = this.entityTickThrottling;
 			copy.scaleEntityDistanceWithRenderDistance = this.scaleEntityDistanceWithRenderDistance;
-			copy.entityThrottleDistance = this.entityThrottleDistance;
-			copy.entityThrottleInterval = this.entityThrottleInterval;
 			copy.entityCullDistance = this.entityCullDistance;
 			copy.skipInvisibleEntityUpdates = this.skipInvisibleEntityUpdates;
 			copy.occlusionEntityCulling = this.occlusionEntityCulling;
@@ -691,7 +610,6 @@ public class ButterConfig {
 	public static class PacingSettings {
 		public boolean adaptiveFramePacing = true;
 		public double targetFrameTimeMs = 16.6;
-		public boolean smoothFrametimeSpikes = true;
 		public boolean deferCosmeticParticlesOverBudget = true;
 		/** Handle received packets under a per-frame time budget instead of all in one frame. */
 		public boolean spreadNetworkPackets = true;
@@ -722,7 +640,6 @@ public class ButterConfig {
 			PacingSettings copy = new PacingSettings();
 			copy.adaptiveFramePacing = this.adaptiveFramePacing;
 			copy.targetFrameTimeMs = this.targetFrameTimeMs;
-			copy.smoothFrametimeSpikes = this.smoothFrametimeSpikes;
 			copy.deferCosmeticParticlesOverBudget = this.deferCosmeticParticlesOverBudget;
 			copy.spreadNetworkPackets = this.spreadNetworkPackets;
 			copy.pipelineWarmup = this.pipelineWarmup;
@@ -804,9 +721,6 @@ public class ButterConfig {
 	}
 
 	public static class QualitySettings {
-		public boolean smartTextureAnimationCulling = true;
-		public int animatedTextureDistance = 48;
-		public int offscreenAnimationDivisor = 6;
 		public double terrainFogMultiplier = 1.0;
 		public double underwaterFogMultiplier = 1.0;
 		public double weatherParticleDensity = 1.0;
@@ -832,9 +746,6 @@ public class ButterConfig {
 
 		public QualitySettings copy() {
 			QualitySettings copy = new QualitySettings();
-			copy.smartTextureAnimationCulling = this.smartTextureAnimationCulling;
-			copy.animatedTextureDistance = this.animatedTextureDistance;
-			copy.offscreenAnimationDivisor = this.offscreenAnimationDivisor;
 			copy.terrainFogMultiplier = this.terrainFogMultiplier;
 			copy.underwaterFogMultiplier = this.underwaterFogMultiplier;
 			copy.weatherParticleDensity = this.weatherParticleDensity;
@@ -859,7 +770,6 @@ public class ButterConfig {
 		public boolean adaptiveLearningEnabled = true;
 		public LearningAggressiveness aggressiveness = LearningAggressiveness.MEDIUM;
 		public double learningRate = 0.15;
-		public int adaptationWindowSeconds = 10;
 		public boolean persistLearnedWeights = true;
 
 		public LearningSettings copy() {
@@ -867,7 +777,6 @@ public class ButterConfig {
 			copy.adaptiveLearningEnabled = this.adaptiveLearningEnabled;
 			copy.aggressiveness = this.aggressiveness;
 			copy.learningRate = this.learningRate;
-			copy.adaptationWindowSeconds = this.adaptationWindowSeconds;
 			copy.persistLearnedWeights = this.persistLearnedWeights;
 			return copy;
 		}

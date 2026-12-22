@@ -188,7 +188,7 @@ public final class FrapiFastLane implements QuadTransform {
 			return true;
 		}
 		boolean ao = globalAo && quad.ambientOcclusion().orElse(defaultAo);
-		aoMesher.computeQuadLighting(slice, pos, rowIdx, state, adapter, ao, lighter, instance);
+		aoMesher.computeQuadLighting(slice, pos, rowIdx, state, adapter, -1, ao, lighter, instance);
 
 		for (int i = 0; i < 4; i++) {
 			int base = quad.color(i);
@@ -293,7 +293,7 @@ public final class FrapiFastLane implements QuadTransform {
 		double share = total > 0 ? 100.0 * d.butterQuads / total : 0.0;
 		double perBlockUs = d.blocks > 0 ? d.nanos / 1e3 / d.blocks : 0.0;
 		return String.format(Locale.ROOT,
-			"Blocos de mods (FRAPI) -> %d blocos, %.1f µs por bloco nas workers | quads: %d pelo Butter, %d pelo Indigo (%.1f%% pelo Butter) | faces cortadas: %d (%d só pela oclusão de faces conectadas)%n",
+			"Mod blocks (FRAPI) -> %d blocks, %.1f µs per block on the workers | quads: %d by Butter, %d by Indigo (%.1f%% by Butter) | faces culled: %d (%d only by connected face occlusion)%n",
 			d.blocks, perBlockUs, d.butterQuads, d.indigoQuads, share, d.culledQuads, d.extraCulled);
 	}
 

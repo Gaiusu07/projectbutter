@@ -121,12 +121,12 @@ public final class PoiTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Busca de POI -> feito pelo Lithium" + System.lineSeparator();
+			return "POI search -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Busca de POI -> desligado" + System.lineSeparator();
+			return "POI search -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Busca de POI -> colunas: %d vazias puladas, %d só nas seções com POI, %d pelo vanilla (ainda não carregadas)%n",
+		return String.format(Locale.ROOT, "POI search -> columns: %d empty ones skipped, %d only in sections with a POI, %d the vanilla way (not loaded yet)%n",
 			columnsEmpty - start[1], columnsFast - start[0], columnsVanilla - start[2]);
 	}
 }

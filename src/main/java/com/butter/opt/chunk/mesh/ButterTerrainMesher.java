@@ -12,7 +12,6 @@ import com.butter.opt.chunk.PrimitiveCubeAoMesher;
 import com.butter.opt.chunk.vertex.ButterVertexEncoder;
 import com.butter.opt.modpack.ModCompatDetector;
 import com.butter.opt.modpack.SectionBiomeLightCache;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.translucency.AsyncTranslucencySorter;
 import com.butter.opt.translucency.TranslucentGeometryCollector;
 import com.butter.opt.translucency.TranslucentSectionData;
@@ -172,7 +171,6 @@ public final class ButterTerrainMesher {
 				long sNode = sectionPos.asLong();
 				results.visibilitySet = DirectionalVisGraph.toVisibilitySet(BitwiseVisibilityMask.ALL_VISIBLE_MASK);
 				AsyncTranslucencySorter.getInstance().registerSectionData(sNode, TranslucentSectionData.none(sNode));
-				SmartTextureAnimationController.getInstance().registerSectionAnimatedSprites(sNode, null);
 				ButterDiagnostics.getInstance().recordSectionCompiled();
 				ButterDiagnostics.getInstance().recordMesherStats(0L, 0L, true, false);
 				return results;
@@ -248,7 +246,6 @@ public final class ButterTerrainMesher {
 						FluidState fluidState = slice.fluidStates[rowIdx];
 						if (fluidState != null && !fluidState.isEmpty()) {
 							scratch.noteFluid(fluidState);
-							scratch.recordFluidSprites(fluidModelSet.get(fluidState));
 							if (!isFluidEnclosed(slice, rowIdx, fluidState)) {
 								scratch.fluidRenderer.tesselate(slice, pos, scratch.fluidOutput, state, fluidState);
 							}
@@ -375,6 +372,7 @@ public final class ButterTerrainMesher {
 										rowIdx,
 										state,
 										quad,
+										dirOrd,
 										useAo,
 										scratch.fallbackLighter,
 										scratch.quadInstance
@@ -395,7 +393,6 @@ public final class ButterTerrainMesher {
 										: quad.materialInfo().layer();
 									BufferBuilder builder = scratch.getOrBeginLayer(targetLayer);
 									builder.putBlockBakedQuad(offX, offY, offZ, quad, scratch.quadInstance);
-									scratch.recordQuadSprite(quad);
 								}
 							}
 
@@ -414,6 +411,7 @@ public final class ButterTerrainMesher {
 									rowIdx,
 									state,
 									quad,
+									-1,
 									useAo,
 									scratch.fallbackLighter,
 									scratch.quadInstance
@@ -434,7 +432,6 @@ public final class ButterTerrainMesher {
 									: quad.materialInfo().layer();
 								BufferBuilder builder = scratch.getOrBeginLayer(targetLayer);
 								builder.putBlockBakedQuad(offX, offY, offZ, quad, scratch.quadInstance);
-								scratch.recordQuadSprite(quad);
 							}
 						}
 					}
@@ -476,12 +473,8 @@ public final class ButterTerrainMesher {
 			}
 
 			results.visibilitySet = DirectionalVisGraph.toVisibilitySet(visBitmask);
-			SmartTextureAnimationController.getInstance().registerSectionAnimatedSprites(
-				sectionPos.asLong(),
-				scratch.animatedSprites.isEmpty() ? null : scratch.animatedSprites.toArray(new Identifier[0])
-			);
 
-			cache.recordReads(slice, visBitmask, lodLevel, scratch.animatedSprites, scratch.storable && materials == null);
+			cache.recordReads(slice, visBitmask, lodLevel, scratch.storable && materials == null);
 			endSectionCompile(sectionPos, results);
 			if (scratch.frapi != null) {
 				// Faces only Butter's connected-face rule removed from mod (FRAPI) blocks.
@@ -570,7 +563,6 @@ public final class ButterTerrainMesher {
 					FluidState fluidState = slice.fluidStates[rowIdx];
 					if (fluidState != null && !fluidState.isEmpty()) {
 						scratch.noteFluid(fluidState);
-						scratch.recordFluidSprites(fluidModelSet.get(fluidState));
 						if (!isFluidEnclosed(slice, rowIdx, fluidState)) {
 							scratch.fluidRenderer.tesselate(slice, pos, scratch.fluidOutput, state, fluidState);
 						}
@@ -747,7 +739,7 @@ public final class ButterTerrainMesher {
 					}
 					seen[seenCount++] = sprite;
 					// Lit as a full face of the block showing on this side, drawn over the whole cell.
-					aoMesher.computeQuadLighting(slice, pos, rowIdx, state, shaped[0], false,
+					aoMesher.computeQuadLighting(slice, pos, rowIdx, state, shaped[0], -1, false,
 						scratch.fallbackLighter, scratch.quadInstance);
 					int tintIdx = quad.materialInfo().tintIndex();
 					if (tintIdx != -1) {
@@ -758,7 +750,6 @@ public final class ButterTerrainMesher {
 					}
 					ChunkSectionLayer layer = forceOpaqueSolid ? ChunkSectionLayer.SOLID : quad.materialInfo().layer();
 					scratch.getOrBeginLayer(layer).putBlockBakedQuad(offX, ly, offZ, shaped[1], scratch.quadInstance);
-					scratch.recordQuadSprite(quad);
 				}
 			}
 		}
@@ -947,7 +938,6 @@ public final class ButterTerrainMesher {
 		private final RandomSource random = RandomSource.createThreadLocalInstance();
 		private final BlockModelLighter fallbackLighter = new BlockModelLighter();
 		private final BufferBuilder[] layerBuilders = new BufferBuilder[LAYER_COUNT];
-		private final ObjectOpenHashSet<Identifier> animatedSprites = new ObjectOpenHashSet<>(8);
 
 		private SectionBufferBuilderPack activePack;
 		private FluidRenderer fluidRenderer;
@@ -975,7 +965,6 @@ public final class ButterTerrainMesher {
 			ChunkSectionLayer layer = customQuadForceSolid ? ChunkSectionLayer.SOLID : quad.materialInfo().layer();
 			BufferBuilder builder = getOrBeginLayer(layer);
 			builder.putBlockBakedQuad(x, y, z, quad, instance);
-			recordQuadSprite(quad);
 			localCustomQuads++;
 		};
 
@@ -996,51 +985,11 @@ public final class ButterTerrainMesher {
 			return emitted;
 		}
 
-		private void recordAnimatedSprite(TextureAtlasSprite sprite) {
-			if (sprite.contents() != null) {
-				animatedSprites.add(sprite.contents().name());
-			}
-		}
-
-		private void recordQuadSprite(BakedQuad quad) {
-			if (quad == null || quad.materialInfo() == null) {
-				return;
-			}
-			TextureAtlasSprite sprite = quad.materialInfo().sprite();
-			if (sprite != null && sprite.isAnimated() && sprite.contents() != null) {
-				animatedSprites.add(sprite.contents().name());
-			}
-		}
-
 		/** A fluid drawn by a mod may look at anything. */
 		private void noteFluid(FluidState fluid) {
 			if (storable && (FluidRenderingRegistry.getOverride(fluid.getType()) != null
 				|| !fluid.getType().getClass().getName().startsWith("net.minecraft."))) {
 				storable = false;
-			}
-		}
-
-		private void recordFluidSprites(FluidModel fluidModel) {
-			if (fluidModel == null) {
-				return;
-			}
-			if (fluidModel.stillMaterial() != null) {
-				TextureAtlasSprite s = fluidModel.stillMaterial().sprite();
-				if (s != null && s.isAnimated() && s.contents() != null) {
-					animatedSprites.add(s.contents().name());
-				}
-			}
-			if (fluidModel.flowingMaterial() != null) {
-				TextureAtlasSprite s = fluidModel.flowingMaterial().sprite();
-				if (s != null && s.isAnimated() && s.contents() != null) {
-					animatedSprites.add(s.contents().name());
-				}
-			}
-			if (fluidModel.overlayMaterial() != null) {
-				TextureAtlasSprite s = fluidModel.overlayMaterial().sprite();
-				if (s != null && s.isAnimated() && s.contents() != null) {
-					animatedSprites.add(s.contents().name());
-				}
 			}
 		}
 
@@ -1064,7 +1013,6 @@ public final class ButterTerrainMesher {
 			}
 			this.lighterCacheEnabled = false;
 			this.localCustomQuads = 0L;
-			this.animatedSprites.clear();
 			if (this.fluidRenderer == null || this.lastFluidModels != fluidModels) {
 				this.fluidRenderer = new FluidRenderer(fluidModels);
 				((PositionRing.User) this.fluidRenderer).butter$reusePositions();
@@ -1087,13 +1035,9 @@ public final class ButterTerrainMesher {
 					ambientOcclusion,
 					blockColors,
 					this::getOrBeginLayer,
-					this::recordAnimatedSprite,
 					wantFastLane
 				);
 				this.frapiResolved = true;
-			}
-			if (this.frapi != null) {
-				this.frapi.beginSection();
 			}
 		}
 
@@ -1113,7 +1057,6 @@ public final class ButterTerrainMesher {
 			}
 			activePack = null;
 			parts.clear();
-			animatedSprites.clear();
 			slice.clear();
 		}
 	}

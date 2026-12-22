@@ -8,12 +8,12 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 
-/** Times each client entity tick (with its passengers) by type. */
+/** Times each client entity tick (with its passengers) by type, during {@code /butter bench} or with diagnostics on. */
 @Mixin(value = ClientLevel.class, priority = 400)
 public class ClientLevelTickProfileMixin {
 	@WrapMethod(method = "tickNonPassenger", require = 0)
 	private void butter$profileTick(Entity entity, Operation<Void> original) {
-		if (!com.butter.config.ButterConfigManager.get().general.diagnostics) {
+		if (!com.butter.metrics.ButterMetrics.getInstance().isSubsystemTimingActive()) {
 			original.call(entity);
 			return;
 		}

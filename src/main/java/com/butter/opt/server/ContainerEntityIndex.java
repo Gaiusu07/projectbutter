@@ -92,12 +92,12 @@ public final class ContainerEntityIndex {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Funis (busca de carrinhos) -> feito pelo Lithium" + System.lineSeparator();
+			return "Hoppers (minecart search) -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Funis (busca de carrinhos) -> desligado" + System.lineSeparator();
+			return "Hoppers (minecart search) -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Funis (busca de carrinhos) -> %d buscas, %d entidades que não precisaram ser olhadas%n",
+		return String.format(Locale.ROOT, "Hoppers (minecart search) -> %d searches, %d entities that did not need a look%n",
 			queries - start[0], entitiesSkipped - start[1]);
 	}
 }

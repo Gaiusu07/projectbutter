@@ -1,4 +1,4 @@
 /**
- * Entity and block-entity rendering and tick throttling optimizations.
+ * Entity and block-entity culling and rendering optimizations.
  */
 package com.butter.opt.entities;

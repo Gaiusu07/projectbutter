@@ -60,15 +60,15 @@ public final class RandomTickTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Ticks aleatórios -> feito pelo Lithium" + System.lineSeparator();
+			return "Random ticks -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Ticks aleatórios -> desligado" + System.lineSeparator();
+			return "Random ticks -> off" + System.lineSeparator();
 		}
-		String loop = NERUINA ? "laço pulado (Neruina)" : String.format(Locale.ROOT, "%d seções, %d posições que tickaram, %d sem criar posição",
+		String loop = NERUINA ? "loop skipped (Neruina)" : String.format(Locale.ROOT, "%d sections, %d positions that ticked, %d without creating a position",
 			sectionsLooped - start[0], positionsTicked - start[1], positionsSkipped - start[2]);
-		String weather = STREAMS_REFLOWING ? "clima pulado (Streams Reflowing)" : String.format(Locale.ROOT, "%d checagens de gelo/neve encerradas cedo",
+		String weather = STREAMS_REFLOWING ? "weather skipped (Streams Reflowing)" : String.format(Locale.ROOT, "%d ice/snow checks ended early",
 			weatherSkipped - start[3]);
-		return "Ticks aleatórios -> " + loop + "; " + weather + System.lineSeparator();
+		return "Random ticks -> " + loop + "; " + weather + System.lineSeparator();
 	}
 }

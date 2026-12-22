@@ -131,6 +131,8 @@ public final class PrimitiveCubeAoMesher {
 	 * Computes flat or 4-corner smooth Ambient Occlusion lighting directly on {@link ButterSectionSlice}
 	 * flat arrays for standard outer-cube quads, falling back cleanly to {@code fallbackLighter} on
 	 * partial/non-cubic faces.
+	 *
+	 * @param side the side the model hides this quad on (its cull face), or -1; flat light is taken from there
 	 */
 	public void computeQuadLighting(
 		ButterSectionSlice slice,
@@ -138,6 +140,7 @@ public final class PrimitiveCubeAoMesher {
 		int centerIdx,
 		BlockState state,
 		BakedQuad quad,
+		int side,
 		boolean useAmbientOcclusion,
 		BlockModelLighter fallbackLighter,
 		QuadInstance out
@@ -146,7 +149,8 @@ public final class PrimitiveCubeAoMesher {
 		if (dir == null) {
 			dir = Direction.UP;
 		}
-		if (slice == null || !slice.isPopulated() || fallbackTripped.get() || !isOuterFullCubeFace(quad, dir)) {
+		boolean flatSide = side >= 0 && !useAmbientOcclusion;
+		if (slice == null || !slice.isPopulated() || fallbackTripped.get() || !flatSide && !isOuterFullCubeFace(quad, dir)) {
 			if (useAmbientOcclusion) {
 				fallbackLighter.prepareQuadAmbientOcclusion(slice, state, blockPos, quad, out);
 			} else {
@@ -161,9 +165,8 @@ public final class PrimitiveCubeAoMesher {
 		int dirOrd = dir.ordinal();
 
 		if (!useAmbientOcclusion) {
-			int anchorIdx = centerIdx + ButterSectionSlice.NEIGHBOR_STRIDES[dirOrd];
-			int light = slice.getPackedLightAtIndex(anchorIdx);
-			out.setLightCoords(light);
+			int anchorIdx = centerIdx + ButterSectionSlice.NEIGHBOR_STRIDES[flatSide ? side : dirOrd];
+			out.setLightCoords(slice.getFaceLightAtIndex(anchorIdx, state));
 			out.setColor(ARGB.gray(dirBright));
 			threadCache.get().localHits++;
 			return;
@@ -346,7 +349,7 @@ public final class PrimitiveCubeAoMesher {
 	}
 
 	public int getCachedLightCoords(BlockState state, BlockPos pos) {
-		if (pos == null || fallbackTripped.get() || !isSimpleOpaqueCube(state)) {
+		if (pos == null || fallbackTripped.get() || !isSimpleOpaqueCube(state) || state.getLightEmission() != 0) {
 			return LIGHT_UNSET;
 		}
 		try {
@@ -370,7 +373,8 @@ public final class PrimitiveCubeAoMesher {
 	}
 
 	public void putCachedLightCoords(BlockState state, BlockPos pos, int light) {
-		if (pos == null || light == LIGHT_UNSET || fallbackTripped.get() || !isSimpleOpaqueCube(state)) {
+		// The light a glowing block sees includes its own, so it is no use to the blocks around it.
+		if (pos == null || light == LIGHT_UNSET || fallbackTripped.get() || !isSimpleOpaqueCube(state) || state.getLightEmission() != 0) {
 			return;
 		}
 		try {

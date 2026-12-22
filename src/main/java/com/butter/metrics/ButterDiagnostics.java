@@ -20,12 +20,9 @@ public final class ButterDiagnostics {
 
 	private final AtomicLong sectionsCompiled = new AtomicLong(0L);
 	private final AtomicLong sectionsCulledByVisGraph = new AtomicLong(0L);
-	private final AtomicLong emptySectionsPruned = new AtomicLong(0L);
 	private final AtomicLong contiguousBlockStateHits = new AtomicLong(0L);
 	private final AtomicLong fallbacksTriggered = new AtomicLong(0L);
-	private final AtomicLong visGraphFastPathHits = new AtomicLong(0L);
 	private final AtomicLong regionFastPathHits = new AtomicLong(0L);
-	private final AtomicLong undergroundOutdoorCulled = new AtomicLong(0L);
 	private final AtomicLong hotPathNanos = new AtomicLong(0L);
 	private final AtomicLong regionsDrawn = new AtomicLong(0L);
 	private final AtomicLong multiDrawBatches = new AtomicLong(0L);
@@ -36,15 +33,12 @@ public final class ButterDiagnostics {
 	private final AtomicLong compactVerticesWritten = new AtomicLong(0L);
 	private final AtomicLong customModelQuads = new AtomicLong(0L);
 	private final AtomicLong sectionsVisited = new AtomicLong(0L);
-	private final AtomicLong sectionsCulledBelowFeet = new AtomicLong(0L);
-	private final AtomicLong visibilityCacheHits = new AtomicLong(0L);
 	private final AtomicLong translucentSortsScheduled = new AtomicLong(0L);
 	private final AtomicLong translucentSortsSkippedByTrigger = new AtomicLong(0L);
 	private final AtomicLong translucentIndexUploads = new AtomicLong(0L);
 	private final AtomicLong culledBlockEntities = new AtomicLong(0L);
-	private final AtomicLong throttledEntities = new AtomicLong(0L);
+	private final AtomicLong culledDistantEntities = new AtomicLong(0L);
 	private final AtomicLong skippedParticleUpdates = new AtomicLong(0L);
-	private final AtomicLong skippedAnimatedSprites = new AtomicLong(0L);
 	private final AtomicLong debouncedSectionRebuilds = new AtomicLong(0L);
 	private final AtomicLong vanillaCompilerFallbacks = new AtomicLong(0L);
 	private final AtomicLong fastMeshedSections = new AtomicLong(0L);
@@ -104,44 +98,14 @@ public final class ButterDiagnostics {
 		}
 	}
 
-	public void recordSectionsCulledBelowFeet(int count) {
-		if (count > 0) {
-			sectionsCulledBelowFeet.addAndGet(count);
-		}
-	}
-
-	public void recordVisibilityCacheHit() {
-		visibilityCacheHits.incrementAndGet();
-	}
-
-	public void recordEmptySectionsPruned(long count) {
-		if (count > 0L) {
-			emptySectionsPruned.addAndGet(count);
-		}
-	}
-
-	public void recordContiguousBlockStateHit() {
-		contiguousBlockStateHits.incrementAndGet();
-	}
-
 	public void recordContiguousBlockStateHits(long count) {
 		if (count > 0L) {
 			contiguousBlockStateHits.addAndGet(count);
 		}
 	}
 
-	public void recordVisGraphFastPathHit() {
-		visGraphFastPathHits.incrementAndGet();
-	}
-
 	public void recordRegionFastPathHit() {
 		regionFastPathHits.incrementAndGet();
-	}
-
-	public void recordUndergroundOutdoorCulled(long count) {
-		if (count > 0L) {
-			undergroundOutdoorCulled.addAndGet(count);
-		}
 	}
 
 	public void recordHotPathNanos(long nanos) {
@@ -186,16 +150,12 @@ public final class ButterDiagnostics {
 		culledBlockEntities.incrementAndGet();
 	}
 
-	public void recordThrottledEntity() {
-		throttledEntities.incrementAndGet();
+	public void recordCulledDistantEntity() {
+		culledDistantEntities.incrementAndGet();
 	}
 
 	public void recordSkippedParticleUpdate() {
 		skippedParticleUpdates.incrementAndGet();
-	}
-
-	public void recordSkippedAnimatedSprite() {
-		skippedAnimatedSprites.incrementAndGet();
 	}
 
 	public void recordDebouncedSectionRebuild() {
@@ -210,7 +170,6 @@ public final class ButterDiagnostics {
 		return new Snapshot(
 			sectionsCompiled.get(),
 			sectionsCulledByVisGraph.get(),
-			emptySectionsPruned.get(),
 			contiguousBlockStateHits.get(),
 			fallbacksTriggered.get(),
 			BelowFeetSelectiveMesher.getInstance().getTotalSkippedBlocks(),
@@ -222,9 +181,7 @@ public final class ButterDiagnostics {
 			RegionBufferPool.getInstance().getActiveSegmentCount(),
 			RegionBufferPool.getInstance().getTotalReusedAllocations(),
 			RegionBufferPool.getInstance().getAllocatedKilobytes(),
-			visGraphFastPathHits.get(),
 			regionFastPathHits.get(),
-			undergroundOutdoorCulled.get(),
 			hotPathNanos.get(),
 			regionsDrawn.get(),
 			multiDrawBatches.get(),
@@ -235,15 +192,12 @@ public final class ButterDiagnostics {
 			Math.max(compactVerticesWritten.get(), CompactTerrainVertexWriter.getInstance().getTotalCompactVerticesWritten()),
 			customModelQuads.get(),
 			sectionsVisited.get(),
-			sectionsCulledBelowFeet.get(),
-			visibilityCacheHits.get(),
 			translucentSortsScheduled.get(),
 			translucentSortsSkippedByTrigger.get(),
 			translucentIndexUploads.get(),
 			culledBlockEntities.get(),
-			throttledEntities.get(),
+			culledDistantEntities.get(),
 			skippedParticleUpdates.get(),
-			skippedAnimatedSprites.get(),
 			debouncedSectionRebuilds.get(),
 			vanillaCompilerFallbacks.get(),
 			fastMeshedSections.get(),
@@ -255,7 +209,6 @@ public final class ButterDiagnostics {
 	public record Snapshot(
 		long sectionsCompiled,
 		long sectionsCulledByVisGraph,
-		long emptySectionsPruned,
 		long contiguousBlockStateHits,
 		long fallbacksTriggered,
 		long belowFeetSkippedBlocks,
@@ -267,9 +220,7 @@ public final class ButterDiagnostics {
 		int arenaActiveSegments,
 		long arenaReusedAllocations,
 		int arenaAllocatedKb,
-		long visGraphFastPathHits,
 		long regionFastPathHits,
-		long undergroundOutdoorCulled,
 		long hotPathNanos,
 		long regionsDrawn,
 		long multiDrawBatches,
@@ -280,15 +231,12 @@ public final class ButterDiagnostics {
 		long compactVerticesWritten,
 		long customModelQuads,
 		long sectionsVisited,
-		long sectionsCulledBelowFeet,
-		long visibilityCacheHits,
 		long translucentSortsScheduled,
 		long translucentSortsSkippedByTrigger,
 		long translucentIndexUploads,
 		long culledBlockEntities,
-		long throttledEntities,
+		long culledDistantEntities,
 		long skippedParticleUpdates,
-		long skippedAnimatedSprites,
 		long debouncedSectionRebuilds,
 		long vanillaCompilerFallbacks,
 		long fastMeshedSections,
@@ -302,7 +250,6 @@ public final class ButterDiagnostics {
 			return new Delta(
 				Math.max(0L, sectionsCompiled - start.sectionsCompiled),
 				Math.max(0L, sectionsCulledByVisGraph - start.sectionsCulledByVisGraph),
-				Math.max(0L, emptySectionsPruned - start.emptySectionsPruned),
 				Math.max(0L, contiguousBlockStateHits - start.contiguousBlockStateHits),
 				Math.max(0L, fallbacksTriggered - start.fallbacksTriggered),
 				Math.max(0L, belowFeetSkippedBlocks - start.belowFeetSkippedBlocks),
@@ -314,9 +261,7 @@ public final class ButterDiagnostics {
 				arenaActiveSegments,
 				Math.max(0L, arenaReusedAllocations - start.arenaReusedAllocations),
 				arenaAllocatedKb,
-				Math.max(0L, visGraphFastPathHits - start.visGraphFastPathHits),
 				Math.max(0L, regionFastPathHits - start.regionFastPathHits),
-				Math.max(0L, undergroundOutdoorCulled - start.undergroundOutdoorCulled),
 				Math.max(0L, hotPathNanos - start.hotPathNanos),
 				Math.max(0L, regionsDrawn - start.regionsDrawn),
 				Math.max(0L, multiDrawBatches - start.multiDrawBatches),
@@ -327,15 +272,12 @@ public final class ButterDiagnostics {
 				Math.max(0L, compactVerticesWritten - start.compactVerticesWritten),
 				Math.max(0L, customModelQuads - start.customModelQuads),
 				Math.max(0L, sectionsVisited - start.sectionsVisited),
-				Math.max(0L, sectionsCulledBelowFeet - start.sectionsCulledBelowFeet),
-				Math.max(0L, visibilityCacheHits - start.visibilityCacheHits),
 				Math.max(0L, translucentSortsScheduled - start.translucentSortsScheduled),
 				Math.max(0L, translucentSortsSkippedByTrigger - start.translucentSortsSkippedByTrigger),
 				Math.max(0L, translucentIndexUploads - start.translucentIndexUploads),
 				Math.max(0L, culledBlockEntities - start.culledBlockEntities),
-				Math.max(0L, throttledEntities - start.throttledEntities),
+				Math.max(0L, culledDistantEntities - start.culledDistantEntities),
 				Math.max(0L, skippedParticleUpdates - start.skippedParticleUpdates),
-				Math.max(0L, skippedAnimatedSprites - start.skippedAnimatedSprites),
 				Math.max(0L, debouncedSectionRebuilds - start.debouncedSectionRebuilds),
 				Math.max(0L, vanillaCompilerFallbacks - start.vanillaCompilerFallbacks),
 				Math.max(0L, fastMeshedSections - start.fastMeshedSections),
@@ -348,7 +290,6 @@ public final class ButterDiagnostics {
 	public record Delta(
 		long sectionsCompiled,
 		long sectionsCulledByVisGraph,
-		long emptySectionsPruned,
 		long contiguousBlockStateHits,
 		long fallbacksTriggered,
 		long belowFeetSkippedBlocks,
@@ -360,9 +301,7 @@ public final class ButterDiagnostics {
 		int arenaActiveSegments,
 		long arenaReusedAllocations,
 		int arenaAllocatedKb,
-		long visGraphFastPathHits,
 		long regionFastPathHits,
-		long undergroundOutdoorCulled,
 		long hotPathNanos,
 		long regionsDrawn,
 		long multiDrawBatches,
@@ -373,15 +312,12 @@ public final class ButterDiagnostics {
 		long compactVerticesWritten,
 		long customModelQuads,
 		long sectionsVisited,
-		long sectionsCulledBelowFeet,
-		long visibilityCacheHits,
 		long translucentSortsScheduled,
 		long translucentSortsSkippedByTrigger,
 		long translucentIndexUploads,
 		long culledBlockEntities,
-		long throttledEntities,
+		long culledDistantEntities,
 		long skippedParticleUpdates,
-		long skippedAnimatedSprites,
 		long debouncedSectionRebuilds,
 		long vanillaCompilerFallbacks,
 		long fastMeshedSections,
@@ -389,7 +325,7 @@ public final class ButterDiagnostics {
 		boolean mesherFallbackTripped
 	) {
 		public static final Delta EMPTY = new Delta(
-			0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0, 0L, 0, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, false
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false
 		);
 	}
 }

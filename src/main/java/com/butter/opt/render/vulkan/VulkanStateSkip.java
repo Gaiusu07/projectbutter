@@ -67,10 +67,10 @@ public final class VulkanStateSkip {
 
 	public static String statsText(long[] start) {
 		if (POLYDIUM) {
-			return "Estado Vulkan repetido -> feito pelo Polydium" + System.lineSeparator();
+			return "Repeated Vulkan state -> done by Polydium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Estado Vulkan repetido -> desligado" + System.lineSeparator();
+			return "Repeated Vulkan state -> off" + System.lineSeparator();
 		}
 		long pc = pipelineCalls - start[0];
 		long ps = pipelineSkips - start[1];
@@ -79,7 +79,7 @@ public final class VulkanStateSkip {
 		long bc = bufferCalls - start[4];
 		long bs = bufferSkips - start[5];
 		return String.format(Locale.ROOT,
-			"Estado Vulkan repetido -> pipelines %d de %d pulados (%.0f%%), uniforms %d de %d (%.0f%%), buffers %d de %d (%.0f%%)%n",
+			"Repeated Vulkan state -> pipelines %d of %d skipped (%.0f%%), uniforms %d of %d (%.0f%%), buffers %d of %d (%.0f%%)%n",
 			ps, pc, pct(ps, pc), us, uc, pct(us, uc), bs, bc, pct(bs, bc));
 	}
 

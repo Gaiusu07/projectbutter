@@ -17,8 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 
 /**
- * Hooks {@link SectionOcclusionGraph} to feed camera state and apply view-driven
- * envelope + portal expansion filtering after frustum section collection.
+ * Hands the frame's camera to Butter's visibility rules and trims the list of visible sections the game collected.
  */
 @Mixin(value = SectionOcclusionGraph.class, priority = 1100)
 public class SectionOcclusionGraphVisibilityMixin {
@@ -33,7 +32,8 @@ public class SectionOcclusionGraphVisibilityMixin {
 			return;
 		}
 		try {
-			ViewDrivenVisibilityEngine.getInstance().onCameraUpdate(cameraRenderState, viewDistance);
+			ViewDrivenVisibilityEngine.getInstance().onCameraUpdate(cameraRenderState);
+			BlockEntityCuller.getInstance().updateFrustum(cameraRenderState.cullFrustum);
 		} catch (Throwable t) {
 			ButterClientMod.LOGGER.warn("[Butter] Camera visibility update fallback triggered.", t);
 		}
@@ -53,11 +53,7 @@ public class SectionOcclusionGraphVisibilityMixin {
 		long start = metrics.phaseStart();
 		try {
 			BlockEntityCuller.getInstance().updateFrustum(frustum);
-			ViewDrivenVisibilityEngine.getInstance().filterVisibleSections(
-				frustum,
-				visibleSections,
-				nearbyVisibleSections
-			);
+			ViewDrivenVisibilityEngine.getInstance().filterVisibleSections(visibleSections, nearbyVisibleSections);
 			com.butter.opt.chunk.lod.SectionLod.getInstance().afterVisibleSections();
 		} finally {
 			com.butter.opt.visibility.BlockEntitySections.onVisibleSectionsChanged();

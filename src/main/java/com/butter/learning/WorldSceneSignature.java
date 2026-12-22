@@ -146,7 +146,7 @@ public record WorldSceneSignature(
 
 	private static CameraMotionBucket classifyCameraMotion(double blocksPerSec) {
 		double angularVel = ViewDrivenVisibilityEngine.getInstance()
-			.getHysteresis()
+			.getMotion()
 			.getSmoothedAngularVelocityDegPerSec();
 		if (angularVel >= 95.0) {
 			return CameraMotionBucket.FAST_TURN;
@@ -169,9 +169,9 @@ public record WorldSceneSignature(
 	public String toShortSummary() {
 		return dimensionId
 			+ " [reg=(" + regionX + "," + regionZ + ")"
-			+ ", oclusão=" + occlusion.tag()
+			+ ", occlusion=" + occlusion.tag()
 			+ ", BE=" + blockEntityLoad.tag()
 			+ ", part=" + particleDensity.tag()
-			+ ", câm=" + cameraMotion.tag() + "]";
+			+ ", cam=" + cameraMotion.tag() + "]";
 	}
 }

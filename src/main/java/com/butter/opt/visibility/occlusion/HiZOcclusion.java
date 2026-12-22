@@ -673,17 +673,17 @@ public final class HiZOcclusion {
 			d[i] = now[i] - (start != null && i < start.length ? start[i] : 0L);
 		}
 		if (isAvailable() && !isEnabled()) {
-			return String.format(Locale.ROOT, "Oclusão Hi-Z -> em espera: a GPU não é o limite (espera por ela: %.0f%% do frame)%n",
+			return String.format(Locale.ROOT, "Hi-Z occlusion -> waiting: the GPU is not the limit (waiting for it: %.0f%% of the frame)%n",
 				100.0 * GpuLimitMonitor.getInstance().waitShare());
 		}
 		if (!isEnabled()) {
-			return String.format(Locale.ROOT, "Oclusão Hi-Z -> desligada%s%n", tripped ? " (após erro, veja o log)" : "");
+			return String.format(Locale.ROOT, "Hi-Z occlusion -> off%s%n", tripped ? " (after an error, see the log)" : "");
 		}
 		double hiddenPct = d[4] > 0 ? 100.0 * d[5] / d[4] : 0.0;
 		double perFrameUs = d[2] > 0 ? d[6] / 1e3 / d[2] : 0.0;
 		double hiddenPerFrame = d[2] > 0 ? (double) d[5] / d[2] : 0.0;
 		return String.format(Locale.ROOT,
-			"Oclusão Hi-Z -> capturas: %d, lidas de volta: %d | frames com corte: %d de %d (%d sem corte por movimento) | seções testadas: %d, escondidas: %d (%.1f%%, %.0f por frame) | teste: %.0f µs por frame%n",
+			"Hi-Z occlusion -> captures: %d, read back: %d | frames culled: %d of %d (%d not culled because of movement) | sections tested: %d, hidden: %d (%.1f%%, %.0f per frame) | test: %.0f µs per frame%n",
 			d[0], d[1], d[2], frames, d[3], d[4], d[5], hiddenPct, hiddenPerFrame, perFrameUs);
 	}
 

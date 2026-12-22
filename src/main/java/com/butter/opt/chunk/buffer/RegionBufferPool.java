@@ -160,6 +160,14 @@ public final class RegionBufferPool {
 		}
 	}
 
+	/** Lets go of a region while all of them go, so its size, maybe half built, teaches nothing. */
+	public void dropRegion(RenderRegion region) {
+		synchronized (trackedRegions) {
+			trackedRegions.remove(region);
+		}
+		region.releaseGpuArenas(true);
+	}
+
 	public void beginFrame(long frameNumber) {
 		this.currentFrameNumber = frameNumber;
 		flushDeferredCloses(frameNumber);

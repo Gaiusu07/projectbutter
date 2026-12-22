@@ -48,12 +48,12 @@ public final class BrainTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Cérebros dos mobs -> feito pelo Lithium" + System.lineSeparator();
+			return "Mob brains -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Cérebros dos mobs -> desligado" + System.lineSeparator();
+			return "Mob brains -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Cérebros dos mobs -> %d passos de cérebro pela tabela plana, %d grupos de comportamento sem streams%n",
+		return String.format(Locale.ROOT, "Mob brains -> %d brain steps through the flat table, %d behavior groups without streams%n",
 			brainTicks - start[0], groupCalls - start[1]);
 	}
 }

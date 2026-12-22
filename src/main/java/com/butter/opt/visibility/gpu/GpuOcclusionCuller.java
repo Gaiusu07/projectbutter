@@ -536,17 +536,17 @@ public final class GpuOcclusionCuller {
 			d[i] = now[i] - (start != null && i < start.length ? start[i] : 0L);
 		}
 		if (!isAvailable()) {
-			return String.format(Locale.ROOT, "Oclusão na GPU -> desligada%s%n", tripped ? " (após erro, veja o log)" : "");
+			return String.format(Locale.ROOT, "GPU occlusion -> off%s%n", tripped ? " (after an error, see the log)" : "");
 		}
 		if (d[0] == 0L) {
 			double[] ms = payoff.lastMillis();
-			return String.format(Locale.ROOT, "Oclusão na GPU -> em espera: %s%n", GpuLimitMonitor.getInstance().isGpuLimited()
-				? String.format(Locale.ROOT, "não compensa aqui (terreno na GPU: %.2f ms sem, %.2f ms com)", ms[0], ms[1])
-				: String.format(Locale.ROOT, "a GPU não é o limite (espera por ela: %.0f%% do frame)", 100.0 * GpuLimitMonitor.getInstance().waitShare()));
+			return String.format(Locale.ROOT, "GPU occlusion -> waiting: %s%n", GpuLimitMonitor.getInstance().isGpuLimited()
+				? String.format(Locale.ROOT, "does not pay off here (terrain on the GPU: %.2f ms without, %.2f ms with)", ms[0], ms[1])
+				: String.format(Locale.ROOT, "the GPU is not the limit (waiting for it: %.0f%% of the frame)", 100.0 * GpuLimitMonitor.getInstance().waitShare()));
 		}
 		double f = Math.max(1L, d[1]);
 		return String.format(Locale.ROOT,
-			"Oclusão na GPU -> frames com corte: %d de %d | por frame: %.0f seções testadas, %.0f escondidas (%.1f%%), %.0f desenhadas na segunda passada%n",
+			"GPU occlusion -> frames culled: %d of %d | per frame: %.0f sections tested, %.0f hidden (%.1f%%), %.0f drawn in the second pass%n",
 			d[0], frames, d[2] / f, d[3] / f, d[2] > 0 ? 100.0 * d[3] / d[2] : 0.0, d[4] / f);
 	}
 }

@@ -6,7 +6,6 @@ import com.butter.metrics.ButterMetrics;
 import com.butter.opt.chunk.BelowFeetSelectiveMesher;
 import com.butter.opt.modpack.ModCompatDetector;
 import com.butter.opt.modpack.SectionRebuildDebouncer;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.quality.SmoothZoomController;
 import com.butter.ui.ButterConfigScreen;
 import com.butter.ui.ButterFpsHud;
@@ -52,7 +51,6 @@ public class ButterClientMod implements ClientModInitializer {
 			ButterMetrics.getInstance().tickBenchmarkCheck();
 			BelowFeetSelectiveMesher.getInstance().onClientTick(client);
 			SectionRebuildDebouncer.getInstance().onClientTick(client);
-			SmartTextureAnimationController.getInstance().onClientTick(client);
 			com.butter.opt.chunk.cache.SectionMeshCache.getInstance().update(client);
 			WorldPatternLearner.getInstance().onClientTick(client);
 			com.butter.config.SettingsRegressionGuard.getInstance().onClientTick(client);

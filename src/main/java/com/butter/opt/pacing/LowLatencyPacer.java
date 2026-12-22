@@ -3,6 +3,7 @@ package com.butter.opt.pacing;
 import com.butter.config.ButterConfig;
 import com.butter.config.ButterConfigManager;
 import com.butter.core.ButterClientMod;
+import com.butter.opt.visibility.occlusion.GpuLimitMonitor;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.commands.GpuFence;
@@ -147,7 +148,9 @@ public final class LowLatencyPacer {
 		long start = System.nanoTime();
 		sleepUntil(target, true);
 		waits++;
-		waitedNs += System.nanoTime() - start;
+		long waited = System.nanoTime() - start;
+		waitedNs += waited;
+		GpuLimitMonitor.getInstance().onWait(waited);
 	}
 
 	/** Until {@code target}, or until the GPU finished the last frame when {@code untilGpuDone}. */

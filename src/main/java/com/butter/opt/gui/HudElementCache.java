@@ -3,7 +3,9 @@ package com.butter.opt.gui;
 import com.butter.config.ButterConfig;
 import com.butter.config.ButterConfigManager;
 import com.butter.core.ButterClientMod;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
 import net.minecraft.client.renderer.state.gui.GuiItemRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
@@ -36,6 +38,8 @@ public final class HudElementCache {
 	private Entry recording;
 	private boolean replaying;
 	private long layoutKey = Long.MIN_VALUE;
+	/** The loading screen of a resource reload is up. */
+	private boolean reloading;
 
 	private long totalLiveNanos;
 	private long totalLiveRuns;
@@ -60,21 +64,22 @@ public final class HudElementCache {
 		}
 		Entry entry = entries.computeIfAbsent(id, Entry::new);
 		ButterConfig.QualitySettings cfg = ButterConfigManager.get().quality;
+		checkLayout();
 		boolean throttle = cfg.hudThrottleHeavyElements
 			&& ButterConfigManager.get().general.modEnabled
+			&& !reloading
 			&& entry.cacheable
 			&& !"minecraft".equals(id.getNamespace())
 			&& !isExcluded(id.getNamespace(), cfg.hudThrottleExcludedMods)
 			&& entry.avgNanos > cfg.hudHeavyElementThresholdMicros * 1000L;
 		long now = System.nanoTime();
-		checkLayout();
 
 		if (throttle && !entry.announced) {
 			entry.announced = true;
 			ButterClientMod.LOGGER.info("[Butter] HUD element {} costs {} us per frame; now rebuilt at {} Hz (add its mod id to hudThrottleExcludedMods if it misbehaves).",
 				id, entry.avgNanos / 1000, cfg.hudHeavyElementRefreshHz);
 		}
-		if (throttle && entry.valid && now - entry.lastLiveNanos < 1_000_000_000L / cfg.hudHeavyElementRefreshHz) {
+		if (throttle && entry.valid && now - entry.lastLiveNanos < 1_000_000_000L / cfg.hudHeavyElementRefreshHz && !usesClosedTexture(entry)) {
 			replay(entry, state);
 			entry.replays++;
 			totalReplays++;
@@ -93,7 +98,8 @@ public final class HudElementCache {
 			recording = null;
 			long dt = System.nanoTime() - t0;
 			entry.lastLiveNanos = now;
-			entry.avgNanos = entry.liveRuns == 0 ? dt : (entry.avgNanos * 7 + dt) / 8;
+			// The first run loads classes and lays out its text for the first time: no measure of what it costs.
+			entry.avgNanos = entry.liveRuns == 0 ? 0L : (entry.avgNanos * 7 + dt) / 8;
 			entry.liveRuns++;
 			entry.liveNanosTotal += dt;
 			totalLiveNanos += dt;
@@ -103,6 +109,23 @@ public final class HudElementCache {
 			}
 			entry.valid = entry.cacheable;
 		}
+	}
+
+	/** Whether the element gave up a texture its recording draws with, as a map does when it is resized. */
+	private static boolean usesClosedTexture(Entry entry) {
+		for (int i = 0, n = entry.ops.size(); i < n; i++) {
+			if (entry.ops.getByte(i) == OP_ELEMENT) {
+				TextureSetup textures = ((GuiElementRenderState) entry.args.get(i)).textureSetup();
+				if (isClosed(textures.texure0()) || isClosed(textures.texure1()) || isClosed(textures.texure2())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean isClosed(GpuTextureView texture) {
+		return texture != null && texture.isClosed();
 	}
 
 	private void replay(Entry entry, GuiRenderState state) {
@@ -146,7 +169,10 @@ public final class HudElementCache {
 		return excluded.contains(namespace);
 	}
 
-	/** Any window size, GUI scale or screen change drops every recording. */
+	/**
+	 * Any window size, GUI scale or screen change drops every recording. So does a resource reload, during which nothing
+	 * is replayed either: the textures and fonts a recording points to are closed somewhere along the way.
+	 */
 	private void checkLayout() {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc == null || mc.getWindow() == null) {
@@ -156,8 +182,10 @@ public final class HudElementCache {
 			^ ((long) mc.getWindow().getGuiScaledHeight() << 16)
 			^ (long) mc.getWindow().getGuiScale()
 			^ (mc.gui != null && mc.gui.screen() != null ? System.identityHashCode(mc.gui.screen()) * 31L : 0L);
-		if (key != layoutKey) {
+		boolean loading = mc.gui != null && mc.gui.overlay() != null;
+		if (key != layoutKey || loading != reloading) {
 			layoutKey = key;
+			reloading = loading;
 			for (Entry e : entries.values()) {
 				e.valid = false;
 			}

@@ -88,7 +88,7 @@ public abstract class SectionTaskDynamicQueueMixin {
 		Vec3 cameraPos,
 		CallbackInfoReturnable<SectionRenderDispatcher.RenderSection.SectionTask> cir
 	) {
-		if (cameraPos == null || tasks == null || tasks.isEmpty() || VisibilityContextTracker.shouldBypassEnvelope()) {
+		if (cameraPos == null || tasks == null || tasks.isEmpty() || VisibilityContextTracker.usesVanillaBuildOrder()) {
 			return;
 		}
 		try {

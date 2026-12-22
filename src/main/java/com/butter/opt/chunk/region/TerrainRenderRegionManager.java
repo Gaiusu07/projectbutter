@@ -18,7 +18,6 @@ import com.butter.opt.chunk.buffer.SharedQuadIndexBuffer;
 import com.butter.opt.chunk.buffer.VulkanBufferArena;
 import com.butter.opt.modpack.ModCompatDetector;
 import com.butter.opt.pacing.FramePacingBudget;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.visibility.VisibilityContextMode;
 import com.butter.opt.visibility.VisibilityContextTracker;
 import com.butter.opt.visibility.gpu.GpuOcclusionCuller;
@@ -87,8 +86,6 @@ public final class TerrainRenderRegionManager {
 	// Pre-allocated render-thread flat structures for zero per-frame allocation.
 	private RenderRegion[] activeRegions = new RenderRegion[INITIAL_REGION_SLOTS];
 	private int activeRegionCount = 0;
-	private long[] activeAnimatedSections = new long[128];
-	private int activeAnimatedSectionCount = 0;
 
 	private ByteBuffer infoStagingBuf = ByteBuffer.allocateDirect(INITIAL_REGION_SLOTS * 16 * CHUNK_INFO_BYTES)
 		.order(ByteOrder.LITTLE_ENDIAN);
@@ -106,8 +103,7 @@ public final class TerrainRenderRegionManager {
 	private static final int PIECE_STRIDE = 16;
 	private static final int CMD_INTS = 4;
 	private static final int FOUND_FADING = 1 << 8;
-	private static final int FOUND_ANIMATED = 1 << 9;
-	private static final int FOUND_INDEX_SHIFT = 10;
+	private static final int FOUND_INDEX_SHIFT = 9;
 	private static final ChunkSectionLayer[] LAYERS = ChunkSectionLayer.values();
 
 	private DrawListThreads threads;
@@ -295,7 +291,6 @@ public final class TerrainRenderRegionManager {
 	}
 
 	public void removeSubchunk(long sectionNode) {
-		SmartTextureAnimationController.getInstance().removeSection(sectionNode);
 		long regionKey = RenderRegion.regionKeyForSection(sectionNode);
 		RenderRegion region;
 		synchronized (regionMapLock) {
@@ -321,38 +316,6 @@ public final class TerrainRenderRegionManager {
 
 	public void notifyRegionsUploaded() {
 		uploadEpoch.incrementAndGet();
-	}
-
-	public long getUploadEpoch() {
-		return uploadEpoch.get();
-	}
-
-	public void updateSectionVisibilityBitmask(long sectionNode, long visBitmask) {
-		long regionKey = RenderRegion.regionKeyForSection(sectionNode);
-		RenderRegion region;
-		synchronized (regionMapLock) {
-			region = regions.get(regionKey);
-			if (region == null) {
-				if (visBitmask == com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK) {
-					return;
-				}
-				region = createRegionLocked(regionKey);
-				regions.put(regionKey, region);
-			}
-		}
-		region.setVisibilityBitmask(RenderRegion.localIndex(sectionNode), visBitmask);
-	}
-
-	public long getSectionVisibilityBitmask(long sectionNode) {
-		long regionKey = RenderRegion.regionKeyForSection(sectionNode);
-		RenderRegion region;
-		synchronized (regionMapLock) {
-			region = regions.get(regionKey);
-		}
-		if (region == null) {
-			return com.butter.opt.visibility.BitwiseVisibilityMask.ALL_VISIBLE_MASK;
-		}
-		return region.getVisibilityBitmask(RenderRegion.localIndex(sectionNode));
 	}
 
 	/** Copies the resident regions into {@code out} (cleared first), for extra passes. */
@@ -472,10 +435,6 @@ public final class TerrainRenderRegionManager {
 						&& (!gpuCulling || setUpGpuCulling(gpuCuller, true))) {
 						updateFading(nowMillis, fadeInMillis);
 						framePreparedForDispatch = true;
-						SmartTextureAnimationController animCtrl = SmartTextureAnimationController.getInstance();
-						for (int a = 0; a < activeAnimatedSectionCount; a++) {
-							animCtrl.markVisibleSection(activeAnimatedSections[a]);
-						}
 						ButterDiagnostics.getInstance().recordRegionFastPathHit();
 						com.butter.metrics.TerrainGpuStats.getInstance().commandReuseFrames.incrementAndGet();
 						return true;
@@ -491,7 +450,6 @@ public final class TerrainRenderRegionManager {
 				activeRegions[i] = null;
 			}
 			activeRegionCount = 0;
-			activeAnimatedSectionCount = 0;
 			clearFading();
 			ensureStagingCapacity(total, gpuCulling);
 			DrawListThreads helpers = total >= THREADED_MIN_SECTIONS ? helperThreads() : null;
@@ -544,14 +502,8 @@ public final class TerrainRenderRegionManager {
 					RenderRegion region = foundRegions[e];
 					int packed = foundSections[e];
 					int localIdx = packed & 0xFF;
-					if ((packed & (FOUND_ANIMATED | FOUND_FADING)) != 0) {
-						SectionRenderDispatcher.RenderSection section = visibleSections.get(packed >>> FOUND_INDEX_SHIFT);
-						if ((packed & FOUND_ANIMATED) != 0) {
-							appendActiveAnimatedSection(section.getSectionNode());
-						}
-						if ((packed & FOUND_FADING) != 0) {
-							addFading(section, sectionInfoCount);
-						}
+					if ((packed & FOUND_FADING) != 0) {
+						addFading(visibleSections.get(packed >>> FOUND_INDEX_SHIFT), sectionInfoCount);
 					}
 					if (region.visibleCount == 0) {
 						appendActiveRegion(region);
@@ -801,7 +753,6 @@ public final class TerrainRenderRegionManager {
 	 */
 	private void findSections(int piece, int from, int to) {
 		ObjectArrayList<SectionRenderDispatcher.RenderSection> sections = jobSections;
-		SmartTextureAnimationController animCtrl = SmartTextureAnimationController.getInstance();
 		com.butter.opt.visibility.occlusion.HiZOcclusion occlusion = com.butter.opt.visibility.occlusion.HiZOcclusion.getInstance();
 		boolean fogCulling = jobFogCulling;
 		boolean occluding = jobOccluding;
@@ -859,9 +810,6 @@ public final class TerrainRenderRegionManager {
 				}
 			}
 			int packed = i << FOUND_INDEX_SHIFT | localIdx;
-			if (animCtrl.markEntry(region.animSprites[localIdx])) {
-				packed |= FOUND_ANIMATED;
-			}
 			float vis = fadeInMillis > 0L ? section.getVisibility(nowMillis, fadeInMillis) : 1.0f;
 			if (vis < 1.0f) {
 				packed |= FOUND_FADING;
@@ -1529,15 +1477,6 @@ public final class TerrainRenderRegionManager {
 		activeRegions[activeRegionCount++] = region;
 	}
 
-	private void appendActiveAnimatedSection(long sectionNode) {
-		if (activeAnimatedSectionCount >= activeAnimatedSections.length) {
-			long[] grown = new long[activeAnimatedSections.length * 2];
-			System.arraycopy(activeAnimatedSections, 0, grown, 0, activeAnimatedSections.length);
-			activeAnimatedSections = grown;
-		}
-		activeAnimatedSections[activeAnimatedSectionCount++] = sectionNode;
-	}
-
 	/** Room for every visible section; nothing written before is kept. */
 	private void ensureStagingCapacity(int sectionCount, boolean gpuCulling) {
 		int room = Math.max(1, sectionCount);
@@ -1651,20 +1590,19 @@ public final class TerrainRenderRegionManager {
 
 	/** Frees every region arena and per-frame state without touching the fallback flag. */
 	private void releaseRegionData() {
+		List<RenderRegion> released;
 		synchronized (regionMapLock) {
-			for (RenderRegion region : regions.values()) {
-				if (region != null) {
-					region.releaseGpuArenas(true);
-				}
-			}
+			released = List.copyOf(regions.values());
 			regions.clear();
 			regionSlots.clear();
+		}
+		for (RenderRegion region : released) {
+			RegionBufferPool.getInstance().dropRegion(region);
 		}
 		for (int i = 0; i < activeRegionCount; i++) {
 			activeRegions[i] = null;
 		}
 		activeRegionCount = 0;
-		activeAnimatedSectionCount = 0;
 		clearFading();
 		java.util.Arrays.fill(foundRegions, null);
 		for (int l = 0; l < LAYER_COUNT; l++) {

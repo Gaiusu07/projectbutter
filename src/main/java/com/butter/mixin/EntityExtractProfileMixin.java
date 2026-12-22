@@ -1,5 +1,6 @@
 package com.butter.mixin;
 
+import com.butter.metrics.ButterMetrics;
 import com.butter.metrics.EntityExtractProfiler;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -15,7 +16,10 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** Times each entity / block entity render-state extraction by type (see {@link EntityExtractProfiler}). */
+/**
+ * Times each entity / block entity render-state extraction by type (see {@link EntityExtractProfiler}), during
+ * {@code /butter bench} or with diagnostics on.
+ */
 @Mixin(value = LevelExtractor.class, priority = 400)
 public class EntityExtractProfileMixin {
 	@WrapOperation(
@@ -28,6 +32,9 @@ public class EntityExtractProfileMixin {
 	)
 	private EntityRenderState butter$profileEntity(EntityRenderDispatcher dispatcher, Entity entity, float partialTick,
 			Operation<EntityRenderState> original) {
+		if (!ButterMetrics.getInstance().isSubsystemTimingActive()) {
+			return original.call(dispatcher, entity, partialTick);
+		}
 		com.butter.metrics.FocusStackSampler sampler = com.butter.metrics.FocusStackSampler.getInstance();
 		int prevFocus = entity instanceof net.minecraft.client.player.LocalPlayer
 			? sampler.enter(com.butter.metrics.FocusStackSampler.PLAYER_EXTRACT) : -1;
@@ -56,6 +63,9 @@ public class EntityExtractProfileMixin {
 	private BlockEntityRenderState butter$profileBlockEntity(BlockEntityRenderDispatcher dispatcher, BlockEntity be,
 			float partialTick, ModelFeatureRenderer.CrumblingOverlay crumbling, boolean flag,
 			Operation<BlockEntityRenderState> original) {
+		if (!ButterMetrics.getInstance().isSubsystemTimingActive()) {
+			return original.call(dispatcher, be, partialTick, crumbling, flag);
+		}
 		long t0 = System.nanoTime();
 		try {
 			return original.call(dispatcher, be, partialTick, crumbling, flag);

@@ -172,16 +172,16 @@ public final class FogSectionCulling {
 
 	public static String statsText(long[] start) {
 		if (!isEnabled()) {
-			return "Corte pela névoa -> desligado" + System.lineSeparator();
+			return "Fog culling -> off" + System.lineSeparator();
 		}
 		long[] now = counters();
 		long frames = now[0] - start[0];
 		long t = now[1] - start[1];
 		long h = now[2] - start[2];
 		if (frames == 0) {
-			return "Corte pela névoa -> não atuou (névoa ambiental com céu visível, ou sem névoa ambiental)" + System.lineSeparator();
+			return "Fog culling -> not used (ambient fog with the sky in view, or no ambient fog)" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Corte pela névoa -> ativo em %d frames, %.0f seções escondidas por frame (%.0f%% das testadas)%n",
+		return String.format(Locale.ROOT, "Fog culling -> on in %d frames, %.0f sections hidden per frame (%.0f%% of those tested)%n",
 			frames, (double) h / frames, t > 0 ? 100.0 * h / t : 0.0);
 	}
 }

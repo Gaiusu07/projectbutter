@@ -282,11 +282,11 @@ public final class PipelineWarmup {
 
 	public static String statsText(long[] start) {
 		String warm = isEnabled()
-			? String.format(Locale.ROOT, " | pré-compilados: %d nesta medição (%d no total, lista com %d), %d pedidos antes de terminar",
+			? String.format(Locale.ROOT, " | built ahead: %d in this run (%d in total, list of %d), %d asked for before they were done",
 				warmed - start[0], warmed, wanted().size(), warmJoins - start[1])
-			: " | pré-compilação desligada";
+			: " | building ahead off";
 		return String.format(Locale.ROOT,
-			"Pipelines no primeiro uso -> %d esperas, %.1f ms no total, pior %.1f ms (sessão: %d, pior %.1f ms)%s%n",
+			"Pipelines on first use -> %d waits, %.1f ms in total, worst %.1f ms (session: %d, worst %.1f ms)%s%n",
 			benchStalls, benchStallNanos / 1e6, benchMaxStallNanos / 1e6, stalls, maxStallNanos / 1e6, warm);
 	}
 }

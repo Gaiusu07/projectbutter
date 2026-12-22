@@ -13,7 +13,6 @@ import com.butter.opt.chunk.VulkanChunkUploadCoalescer;
 import com.butter.opt.entities.BlockEntityCuller;
 import com.butter.opt.modpack.ModelStateInterner;
 import com.butter.opt.modpack.SectionRebuildDebouncer;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.quality.SmoothZoomController;
 import com.butter.opt.translucency.AsyncTranslucencySorter;
 import com.butter.opt.visibility.ViewDrivenVisibilityEngine;
@@ -52,7 +51,6 @@ public class MinecraftWorldLifecycleMixin {
 			SharedQuadIndexBuffer.getInstance().close();
 			AsyncTranslucencySorter.getInstance().reset();
 			com.butter.opt.visibility.SectionOcclusionOracle.getInstance().reset();
-			SmartTextureAnimationController.getInstance().reset();
 			SmoothZoomController.getInstance().reset();
 			VisibilityContextTracker.endShadowView();
 			WorldPatternLearner.getInstance().onWorldOrDimensionLoaded((Minecraft) (Object) this, level);
@@ -135,7 +133,6 @@ public class MinecraftWorldLifecycleMixin {
 			SharedQuadIndexBuffer.getInstance().close();
 			AsyncTranslucencySorter.getInstance().reset();
 			com.butter.opt.visibility.SectionOcclusionOracle.getInstance().reset();
-			SmartTextureAnimationController.getInstance().reset();
 			SmoothZoomController.getInstance().reset();
 			VisibilityContextTracker.endShadowView();
 		} catch (Throwable t) {
@@ -154,6 +151,7 @@ public class MinecraftWorldLifecycleMixin {
 	) {
 		try {
 			ModelStateInterner.getInstance().clearModelPools();
+			com.butter.opt.gui.HudElementCache.getInstance().reset();
 			BlockEntityCuller.getInstance().clearFrustum();
 			VulkanChunkUploadCoalescer.getInstance().reset();
 			TerrainRenderRegionManager.getInstance().reset();
@@ -161,7 +159,6 @@ public class MinecraftWorldLifecycleMixin {
 			SharedQuadIndexBuffer.getInstance().close();
 			AsyncTranslucencySorter.getInstance().reset();
 			com.butter.opt.visibility.SectionOcclusionOracle.getInstance().reset();
-			SmartTextureAnimationController.getInstance().clearSpriteBindings();
 		} catch (Throwable t) {
 			ButterClientMod.LOGGER.warn("[Butter] Resource reload cleanup hook error.", t);
 		}
@@ -181,7 +178,6 @@ public class MinecraftWorldLifecycleMixin {
 			SharedQuadIndexBuffer.getInstance().close();
 			AsyncTranslucencySorter.getInstance().reset();
 			com.butter.opt.visibility.SectionOcclusionOracle.getInstance().reset();
-			SmartTextureAnimationController.getInstance().reset();
 			SmoothZoomController.getInstance().reset();
 		} catch (Throwable t) {
 			ButterClientMod.LOGGER.warn("[Butter] Client shutdown cleanup hook error.", t);

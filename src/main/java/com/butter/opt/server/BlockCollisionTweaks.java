@@ -143,15 +143,15 @@ public final class BlockCollisionTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Colisão com blocos -> feito pelo Lithium" + System.lineSeparator();
+			return "Block collision -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Colisão com blocos -> desligado" + System.lineSeparator();
+			return "Block collision -> off" + System.lineSeparator();
 		}
 		long hits = restingHits - start[0];
 		long misses = restingMisses - start[1];
 		long skipped = shapesSkipped - start[2];
-		return String.format(Locale.ROOT, "Colisão com blocos -> %d varreduras evitadas (entidade parada), %d pelo caminho vanilla, %d formas descartadas sem teste caro%n",
+		return String.format(Locale.ROOT, "Block collision -> %d scans avoided (entity at rest), %d the vanilla way, %d shapes ruled out without the costly test%n",
 			hits, misses, skipped);
 	}
 }

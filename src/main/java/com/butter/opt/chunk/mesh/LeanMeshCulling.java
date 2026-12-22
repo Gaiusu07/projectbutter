@@ -156,11 +156,11 @@ public final class LeanMeshCulling {
 
 	public static String statsText() {
 		if (!isEnabled()) {
-			return "Malha enxuta -> desligada" + System.lineSeparator();
+			return "Lean mesh -> off" + System.lineSeparator();
 		}
 		long tested = FLUID_TESTED.sum();
 		return String.format(Locale.ROOT,
-			"Malha enxuta -> %d superfícies de fluido escondidas (de %d sob teto) | %d faces de emenda cortadas (painéis/grades)%n",
+			"Lean mesh -> %d fluid surfaces hidden (of %d under a ceiling) | %d seam faces culled (panes/bars)%n",
 			FLUID_HIDDEN.sum(), tested, SEAM_FACES.sum());
 	}
 }

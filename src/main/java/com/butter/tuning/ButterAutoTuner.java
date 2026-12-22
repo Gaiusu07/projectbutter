@@ -296,8 +296,6 @@ public final class ButterAutoTuner {
 			: patch("modpackEntities", "occlusionEntityCulling", true)));
 		list.add(new Candidate("wall_culling", c -> c.modpackEntities.wallCulling ? null
 			: patch("modpackEntities", "wallCulling", true)));
-		list.add(new Candidate("entity_tick_throttling", c -> c.modpackEntities.entityTickThrottling ? null
-			: patch("modpackEntities", "entityTickThrottling", true)));
 		list.add(new Candidate("surface_cave_culling", c -> c.visibility.surfaceCaveCulling ? null
 			: patch("visibility", "surfaceCaveCulling", true)));
 		list.add(new Candidate("directional_face_culling", c -> c.visibility.directionalFaceCulling ? null
@@ -306,12 +304,6 @@ public final class ButterAutoTuner {
 			: patch("quality", "hudThrottleHeavyElements", true)));
 		list.add(new Candidate("defer_cosmetic_particles", c -> c.pacing.deferCosmeticParticlesOverBudget ? null
 			: patch("pacing", "deferCosmeticParticlesOverBudget", true)));
-		list.add(new Candidate("entity_throttle_distance", c -> !c.modpackEntities.entityTickThrottling
-			|| c.modpackEntities.entityThrottleDistance <= 16 ? null
-			: patch("modpackEntities", "entityThrottleDistance", Math.max(16, c.modpackEntities.entityThrottleDistance - 8))));
-		list.add(new Candidate("entity_throttle_interval", c -> !c.modpackEntities.entityTickThrottling
-			|| c.modpackEntities.entityThrottleInterval >= 5 ? null
-			: patch("modpackEntities", "entityThrottleInterval", c.modpackEntities.entityThrottleInterval + 1)));
 		list.add(new Candidate("entity_cull_distance", c -> c.modpackEntities.entityCullDistance <= 56 ? null
 			: patch("modpackEntities", "entityCullDistance", Math.max(56, c.modpackEntities.entityCullDistance - 16))));
 		list.add(new Candidate("block_entity_distance", c -> !c.modpackEntities.blockEntityDistanceCulling
@@ -320,12 +312,6 @@ public final class ButterAutoTuner {
 		list.add(new Candidate("hud_refresh_rate", c -> !c.quality.hudThrottleHeavyElements
 			|| c.quality.hudHeavyElementRefreshHz <= 20 ? null
 			: patch("quality", "hudHeavyElementRefreshHz", 20)));
-		list.add(new Candidate("animated_texture_distance", c -> !c.quality.smartTextureAnimationCulling
-			|| c.quality.animatedTextureDistance <= 32 ? null
-			: patch("quality", "animatedTextureDistance", 32)));
-		list.add(new Candidate("offscreen_animation_divisor", c -> !c.quality.smartTextureAnimationCulling
-			|| c.quality.offscreenAnimationDivisor <= 0 || c.quality.offscreenAnimationDivisor >= 10 ? null
-			: patch("quality", "offscreenAnimationDivisor", c.quality.offscreenAnimationDivisor + 2)));
 		return list;
 	}
 }

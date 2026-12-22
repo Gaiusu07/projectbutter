@@ -3,7 +3,6 @@ package com.butter.mixin.chunk;
 import com.butter.core.ButterClientMod;
 import com.butter.metrics.ButterDiagnostics;
 import com.butter.opt.chunk.VulkanChunkUploadCoalescer;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.translucency.AsyncTranslucencySorter;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
@@ -134,7 +133,6 @@ public class RenderSectionUploadMixin {
 		try {
 			long node = sectionNode;
 			AsyncTranslucencySorter.getInstance().invalidateSection(node);
-			SmartTextureAnimationController.getInstance().removeSection(node);
 			VulkanChunkUploadCoalescer coalescer = VulkanChunkUploadCoalescer.getInstance();
 			if (butter$handedOver && coalescer.isEnabled()) {
 				butter$handedOver = false;

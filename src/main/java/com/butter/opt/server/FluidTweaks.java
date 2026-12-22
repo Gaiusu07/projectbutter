@@ -70,12 +70,12 @@ public final class FluidTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Fluidos -> feito pelo Lithium" + System.lineSeparator();
+			return "Fluids -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Fluidos -> desligado" + System.lineSeparator();
+			return "Fluids -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Fluidos -> ramos da busca de declive: %d calculados, %d lembrados%n",
+		return String.format(Locale.ROOT, "Fluids -> slope search branches: %d worked out, %d remembered%n",
 			searched - start[0], remembered - start[1]);
 	}
 

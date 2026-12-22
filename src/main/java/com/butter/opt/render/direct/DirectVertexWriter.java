@@ -144,12 +144,12 @@ public final class DirectVertexWriter {
 		long cubes = now[2] - start[2];
 		long oddCubes = now[3] - start[3];
 		if (!isEnabled()) {
-			return "Escrita direta de vértices -> desligada" + (tripped ? " (após erro, veja o log)" : "") + System.lineSeparator();
+			return "Direct vertex writing -> off" + (tripped ? " (after an error, see the log)" : "") + System.lineSeparator();
 		}
 		double perFrame = frames > 0 ? 1.0 / frames : 0.0;
 		long total = direct + fallback;
 		return String.format(java.util.Locale.ROOT,
-			"Escrita direta de vértices -> %.0f vértices por frame direto no buffer (%.0f%%), %.0f pelo caminho vanilla (consumidor embrulhado por outro mod, contorno, brilho ou formato de shader) | cubos de modelo: %.0f por frame no caminho rápido, %.0f com formato fora do padrão%n",
+			"Direct vertex writing -> %.0f vertices per frame straight into the buffer (%.0f%%), %.0f the vanilla way (consumer wrapped by another mod, outline, glint or shader format) | model cubes: %.0f per frame on the fast path, %.0f of an unusual shape%n",
 			direct * perFrame, total > 0 ? 100.0 * direct / total : 0.0, fallback * perFrame, cubes * perFrame, oddCubes * perFrame);
 	}
 

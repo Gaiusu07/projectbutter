@@ -18,7 +18,11 @@ public final class ShaderPipelineHints {
 	 */
 	public enum OptimizationFlag {
 		VIEW_DRIVEN_TRAVERSAL,
+		/** Has no effect since 1.0.1: the feature is gone. */
+		@Deprecated
 		DYNAMIC_FRUSTUM_HYSTERESIS,
+		/** Has no effect since 1.0.1: the feature is gone. */
+		@Deprecated
 		OPENING_PORTAL_EXPANSION,
 		DEFER_DISTANT_CHUNK_MESHING,
 		BLOCK_ENTITY_DISTANCE_CULLING,

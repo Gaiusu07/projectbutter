@@ -73,7 +73,7 @@ public final class ButterApiSelfTest {
 		List<String> out = new ArrayList<>();
 		ButterVulkanApi api = ButterVulkanApi.getInstance();
 		if (api.getBlockMaterialIdProvider() != null && !running) {
-			out.add("Já existe um BlockMaterialIdProvider registrado por outro mod; teste não iniciado.");
+			out.add("Another mod has registered a BlockMaterialIdProvider; test not started.");
 			return out;
 		}
 		uploads.set(0);
@@ -90,8 +90,8 @@ public final class ButterApiSelfTest {
 		if (mc.levelExtractor != null) {
 			mc.levelExtractor.allChanged();
 		}
-		out.add("Teste iniciado: mapeamento de material registrado e terreno sendo reconstruído.");
-		out.add("Ande um pouco e use /butter apitest report em alguns segundos.");
+		out.add("Test started: material mapping registered, terrain being rebuilt.");
+		out.add("Walk around a little and use /butter apitest report in a few seconds.");
 		return out;
 	}
 
@@ -99,15 +99,15 @@ public final class ButterApiSelfTest {
 		List<String> out = new ArrayList<>();
 		ButterVulkanApi api = ButterVulkanApi.getInstance();
 		if (!running) {
-			out.add("Nenhum teste em andamento; use /butter apitest start primeiro.");
+			out.add("No test running; use /butter apitest start first.");
 			return out;
 		}
 		if (!com.butter.opt.chunk.region.TerrainRenderRegionManager.getInstance().ownsTerrainUploads()) {
-			out.add("AVISO: o Butter não está dono do terreno agora (envio desarmado ou desligado); veja o latest.log.");
+			out.add("WARNING: Butter is not drawing the terrain right now (stopped or turned off); see latest.log.");
 		}
-		out.add(String.format("Uploads de seção: %d (com IDs: %d), quads com ID: %d, IDs de bloco reais: %d",
+		out.add(String.format("Section uploads: %d (with IDs: %d), quads with an ID: %d, real block IDs: %d",
 			uploads.get(), uploadsWithIds.get(), quadsWithIds.get(), nonDefaultIds.get()));
-		out.add(String.format("Desalinhados: %d, movidos (desfragmentação): %d, removidos: %d",
+		out.add(String.format("Misaligned: %d, moved (defragmentation): %d, removed: %d",
 			misaligned.get(), moves.get(), removals.get()));
 
 		Minecraft mc = Minecraft.getInstance();
@@ -133,7 +133,7 @@ public final class ButterApiSelfTest {
 		}
 		running = false;
 		boolean ok = uploadsWithIds.get() > 0 && misaligned.get() == 0 && nonDefaultIds.get() > 0;
-		out.add(ok ? "Resultado: OK" : "Resultado: FALHOU (veja os números acima)");
+		out.add(ok ? "Result: OK" : "Result: FAILED (see the numbers above)");
 		for (String line : out) {
 			ButterClientMod.LOGGER.info("[Butter] apitest: {}", line);
 		}
@@ -142,7 +142,7 @@ public final class ButterApiSelfTest {
 
 	private static String describePass(ButterVulkanApi api, TerrainPassRequest request) {
 		PreparedTerrainPass pass = api.prepareTerrainPass(request);
-		return String.format("Passe '%s': %d seções, %d comandos de desenho, %d quads cortados pela direção",
+		return String.format("Pass '%s': %d sections, %d draw commands, %d quads culled by facing",
 			request.label(), pass.sectionCount(), pass.drawCommandCount(), pass.quadsCulledByFacing());
 	}
 }

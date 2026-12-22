@@ -178,12 +178,12 @@ public final class SpawnTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Spawn de mobs -> desligado (Lithium)" + System.lineSeparator();
+			return "Mob spawning -> off (Lithium)" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Spawn de mobs -> desligado" + System.lineSeparator();
+			return "Mob spawning -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Spawn de mobs -> listas de spawn: %d calculadas, %d reaproveitadas; bioma: %d lido, %d reaproveitado%n",
+		return String.format(Locale.ROOT, "Mob spawning -> spawn lists: %d worked out, %d reused; biome: %d read, %d reused%n",
 			listsWorked - start[0], listsReused - start[1], biomeRead - start[2], biomeReused - start[3]);
 	}
 }

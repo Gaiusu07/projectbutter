@@ -3,6 +3,7 @@ package com.butter.opt.entities;
 import com.butter.config.ButterConfig;
 import com.butter.config.ButterConfigManager;
 import com.butter.core.ButterClientMod;
+import com.butter.metrics.ModCostTracker;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -13,7 +14,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,12 +29,13 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>The graph's breadth-first search reaches every section visible from the camera through
  * open faces, independently of the frustum (empty air sections included). An entity none of
- * whose sections were reached is hidden behind terrain. Such entities, when far enough away:
+ * whose sections were reached is hidden behind terrain. When far enough away:
  * <ul>
- *   <li>skip {@code Entity.tick()} on the client — {@code commonTick()} still runs, so the old
- *       position, network interpolation and {@code tickCount} keep advancing and the entity is
- *       in the right place, without a jump, when it comes into view;</li>
- *   <li>are not extracted for rendering.</li>
+ *   <li>mobs, armor stands, dropped items and experience orbs skip {@code Entity.tick()} on the client —
+ *       {@code commonTick()} still runs, so the old position, network interpolation and {@code tickCount}
+ *       keep advancing and the entity is in the right place, without a jump, when it comes into view;</li>
+ *   <li>those that show nothing outside their box ({@link WallCuller#showsOnlyInItsBox}) are not extracted for
+ *       rendering.</li>
  * </ul>
  * Anything uncertain (graph not ready, section unknown) counts as visible.
  */
@@ -70,19 +75,30 @@ public final class EntityOcclusionCuller {
 
 	/** Called from {@code ClientLevel.tickNonPassenger}: true when only {@code commonTick} should run. */
 	public boolean shouldSkipTick(Entity entity) {
-		if (isCulled(entity) || isOffscreen(entity)) {
+		if (canRest(entity) && (isCulled(entity) || isOffscreen(entity))) {
 			tickCulled.incrementAndGet();
-			com.butter.metrics.ModCostTracker.getInstance().increment(entity.getType(), com.butter.metrics.ModCostTracker.ENTITY_TICK_SKIPPED);
+			ModCostTracker.count(entity.getType(), ModCostTracker.ENTITY_TICK_SKIPPED);
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * What the others do in their tick is noticed without seeing them: the thunder and the flash of a lightning bolt, a
+	 * rocket's launch. The same goes for blazes, heard from further away than resting starts. The bosses heard from afar
+	 * (warden, ender dragon) are kept by {@link EntitySafety}.
+	 */
+	private static boolean canRest(Entity entity) {
+		return entity instanceof LivingEntity && !(entity instanceof Blaze)
+			|| entity instanceof ItemEntity
+			|| entity instanceof ExperienceOrb;
 	}
 
 	/** Called after vanilla's {@code isEntityVisible} returned true: true when it must be hidden. */
 	public boolean shouldSkipRender(Entity entity, float partialTick) {
 		if (isCulled(entity) || WallCuller.getInstance().isHidden(entity, partialTick)) {
 			renderCulled.incrementAndGet();
-			com.butter.metrics.ModCostTracker.getInstance().increment(entity.getType(), com.butter.metrics.ModCostTracker.ENTITY_RENDER_CULLED);
+			ModCostTracker.count(entity.getType(), ModCostTracker.ENTITY_RENDER_CULLED);
 			return true;
 		}
 		return false;
@@ -110,7 +126,7 @@ public final class EntityOcclusionCuller {
 			if (entity.distanceToSqr(cam) < minDist * minDist) {
 				return false;
 			}
-			return isOccluded(entity.getBoundingBox(), cam, mc.levelRenderer);
+			return isOccluded(entity.getBoundingBox(), cam, mc.levelRenderer) && WallCuller.getInstance().showsOnlyInItsBox(entity);
 		} catch (Throwable t) {
 			if (fallbackTripped.compareAndSet(false, true)) {
 				ButterClientMod.LOGGER.warn("[Butter] Entity occlusion culling disabled after an error.", t);

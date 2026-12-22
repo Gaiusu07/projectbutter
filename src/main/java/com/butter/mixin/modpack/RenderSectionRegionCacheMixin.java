@@ -2,6 +2,7 @@ package com.butter.mixin.modpack;
 
 import com.butter.core.ButterClientMod;
 import com.butter.metrics.ButterDiagnostics;
+import com.butter.opt.chunk.BiomeColorBlend;
 import com.butter.opt.chunk.cache.SliceReads;
 import com.butter.opt.chunk.mesh.ButterSectionSlice;
 import com.butter.opt.modpack.SectionBiomeLightCache;
@@ -20,12 +21,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Provides per-section spatial caching of biome color tint and smooth-lighting light
- * queries during {@link RenderSectionRegion} chunk meshing.
+ * Remembers the blocks and light a section build reads from its {@link RenderSectionRegion}, and gives the section copy
+ * its biome colors.
  */
 @Mixin(value = RenderSectionRegion.class, priority = 1100)
 public abstract class RenderSectionRegionCacheMixin implements BlockAndTintGetter, SliceReads {
@@ -36,6 +35,11 @@ public abstract class RenderSectionRegionCacheMixin implements BlockAndTintGette
 	@Override
 	public int butter$levelTint(BlockPos pos, ColorResolver resolver) {
 		return level.getBlockTint(pos, resolver);
+	}
+
+	@Override
+	public void butter$markMixedColumns(int minX, int minY, int minZ, int size, long[] mixed) {
+		BiomeColorBlend.markMixedColumns(level, minX, minY, minZ, size, mixed);
 	}
 
 	@Shadow
@@ -104,41 +108,6 @@ public abstract class RenderSectionRegionCacheMixin implements BlockAndTintGette
 			ButterClientMod.LOGGER.warn("[Butter] Contiguous block slice store fallback triggered.", t);
 		}
 		return state;
-	}
-
-	@Inject(method = "getBlockTint", at = @At("HEAD"), cancellable = true)
-	private void butter$onGetBlockTintHead(
-		BlockPos pos,
-		ColorResolver resolver,
-		CallbackInfoReturnable<Integer> cir
-	) {
-		if (pos == null || resolver == null || !SectionBiomeLightCache.isEnabled()) {
-			return;
-		}
-		try {
-			int cached = butter$getCache().getCachedTint(pos, resolver);
-			if (cached != Integer.MIN_VALUE) {
-				cir.setReturnValue(cached);
-			}
-		} catch (Throwable t) {
-			ButterClientMod.LOGGER.warn("[Butter] Biome tint cache lookup fallback triggered.", t);
-		}
-	}
-
-	@Inject(method = "getBlockTint", at = @At("RETURN"))
-	private void butter$onGetBlockTintReturn(
-		BlockPos pos,
-		ColorResolver resolver,
-		CallbackInfoReturnable<Integer> cir
-	) {
-		if (pos == null || resolver == null || !SectionBiomeLightCache.isEnabled()) {
-			return;
-		}
-		try {
-			butter$getCache().putCachedTint(pos, resolver, cir.getReturnValueI());
-		} catch (Throwable t) {
-			ButterClientMod.LOGGER.warn("[Butter] Biome tint cache store fallback triggered.", t);
-		}
 	}
 
 	@Override

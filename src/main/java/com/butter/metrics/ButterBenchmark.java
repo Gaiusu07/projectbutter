@@ -328,9 +328,9 @@ public final class ButterBenchmark {
 			com.butter.opt.chunk.region.TerrainRenderRegionManager.getInstance().getFacingQuadsCulled() - startFacingCulled,
 			com.butter.opt.chunk.region.TerrainRenderRegionManager.getInstance().getFacingQuadsDrawn() - startFacingDrawn,
 			hudSummary()
-				+ typeSummary(EntityExtractProfiler.getInstance(), startEntities, "Extração por tipo")
-				+ typeSummary(EntityExtractProfiler.TICKS, startTicks, "Tick por tipo")
-				+ String.format(Locale.ROOT, "Aquecimento de modelos -> tipos aquecidos (total na sessão): %d | durante o bench: %d | falhas no bench: %d | tempo gasto no bench: %.1f ms%n",
+				+ typeSummary(EntityExtractProfiler.getInstance(), startEntities, "Extraction by type")
+				+ typeSummary(EntityExtractProfiler.TICKS, startTicks, "Ticks by type")
+				+ String.format(Locale.ROOT, "Model warm-up -> types warmed up (whole session): %d | in this run: %d | failed in this run: %d | time spent in this run: %.1f ms%n",
 					com.butter.opt.entities.EntityModelPrewarmer.getInstance().getWarmedCount(),
 					com.butter.opt.entities.EntityModelPrewarmer.getInstance().getWarmedCount() - startPrewarmed,
 					com.butter.opt.entities.EntityModelPrewarmer.getInstance().getFailureCount() - startPrewarmFailures,
@@ -372,7 +372,7 @@ public final class ButterBenchmark {
 				+ gcText()
 				+ allocText
 				+ translucencyText()
-				+ String.format(Locale.ROOT, "Block entities cortadas depois da extração (quando outro mod faz a extração): %d%n",
+				+ String.format(Locale.ROOT, "Block entities dropped after the extraction (when another mod does it): %d%n",
 					com.butter.opt.entities.BlockEntityCuller.getInstance().getPostFilteredDrops() - startBePostFiltered)
 				+ com.butter.metrics.ModCostTracker.getInstance().snapshot().minus(startModCosts).toText(frameTimesNanos.size(), 15)
 		);
@@ -396,13 +396,13 @@ public final class ButterBenchmark {
 		}
 		deltas.sort((x, y) -> Long.compare(y.totalNanos(), x.totalNanos()));
 		StringBuilder sb = new StringBuilder();
-		sb.append(String.format(Locale.ROOT, "%s -> tipos: %d | acima de 4 ms: %d (detalhes no latest.log)%n", title, deltas.size(), slow));
+		sb.append(String.format(Locale.ROOT, "%s -> types: %d | over 4 ms: %d (details in latest.log)%n", title, deltas.size(), slow));
 		int shown = 0;
 		for (EntityExtractProfiler.TypeStats d : deltas) {
 			if (shown++ >= 10) {
 				break;
 			}
-			sb.append(String.format(Locale.ROOT, "  %-3s %-44s total %8.1f ms  média %6.3f ms  pior %7.2f ms  x%-7d >4ms: %d%n",
+			sb.append(String.format(Locale.ROOT, "  %-3s %-44s total %8.1f ms  average %6.3f ms  worst %7.2f ms  x%-7d >4ms: %d%n",
 				d.blockEntity() ? "BE" : "E", d.label(), d.totalNanos() / 1e6, d.totalNanos() / 1e6 / d.count(), d.maxNanos() / 1e6, d.count(), d.slowCount()));
 		}
 		return sb.toString();
@@ -427,15 +427,15 @@ public final class ButterBenchmark {
 		}
 		deltas.sort((x, y) -> Long.compare(y.liveNanos(), x.liveNanos()));
 		StringBuilder sb = new StringBuilder();
-		sb.append(String.format(Locale.ROOT, "HUD -> elementos: %d | execuções reais: %d | reaproveitadas: %d (%.1f%%)%n",
+		sb.append(String.format(Locale.ROOT, "HUD -> elements: %d | drawn anew: %d | reused: %d (%.1f%%)%n",
 			deltas.size(), live, replays, live + replays > 0 ? replays * 100.0 / (live + replays) : 0.0));
 		int shown = 0;
 		for (com.butter.opt.gui.HudElementCache.ElementStats d : deltas) {
 			if (shown++ >= 8) {
 				break;
 			}
-			sb.append(String.format(Locale.ROOT, "  %-48s %7.3f ms/exec  total %8.1f ms  reaproveitado %6d%s%n",
-				d.id(), d.avgLiveMillis(), d.liveNanos() / 1_000_000.0, d.replays(), d.cacheable() ? "" : "  (sem cache: PiP/blur)"));
+			sb.append(String.format(Locale.ROOT, "  %-48s %7.3f ms each  total %8.1f ms  reused %6d%s%n",
+				d.id(), d.avgLiveMillis(), d.liveNanos() / 1_000_000.0, d.replays(), d.cacheable() ? "" : "  (not cached: PiP/blur)"));
 		}
 		return sb.toString();
 	}
@@ -470,9 +470,9 @@ public final class ButterBenchmark {
 		public String toText() {
 			StringBuilder sb = new StringBuilder();
 			sb.append(String.format(Locale.ROOT,
-				"--- Fases do frame (média geral | média nos %d picos >%.1f ms, frame médio %.1f ms) ---%n",
+				"--- Frame phases (average of all frames | average of the %d spikes >%.1f ms, %.1f ms each) ---%n",
 				spikeFrames, spikeThresholdMs, spikeAvgFrameMs));
-			sb.append(String.format(Locale.ROOT, "%-34s %9s %9s %9s", "Fase", "geral", "picos", "chamadas"));
+			sb.append(String.format(Locale.ROOT, "%-34s %9s %9s %9s", "Phase", "all", "spikes", "calls"));
 			for (WorstFrame w : worstFrames) {
 				sb.append(String.format(Locale.ROOT, " %11s", String.format(Locale.ROOT, "#%d %.0fms", w.frameIndex(), w.frameMs())));
 			}
@@ -480,7 +480,7 @@ public final class ButterBenchmark {
 			for (int k = 0; k < FramePhase.COUNT; k++) {
 				appendRow(sb, FramePhase.VALUES[k].label(), allAvgMs[k], spikeAvgMs[k], k);
 				if (k == FramePhase.FPS_LIMIT.ordinal()) {
-					appendRow(sb, "Outros (fora das fases)", allOtherMs, spikeOtherMs, -1);
+					appendRow(sb, "Other (outside the phases)", allOtherMs, spikeOtherMs, -1);
 				}
 			}
 			StringBuilder silent = new StringBuilder();
@@ -490,16 +490,16 @@ public final class ButterBenchmark {
 				}
 			}
 			if (!silent.isEmpty()) {
-				sb.append("Ganchos que não dispararam (medição ausente, não tempo zero): ")
+				sb.append("Hooks that never fired (not measured, which is not the same as no time): ")
 					.append(silent)
 					.append(System.lineSeparator());
 			}
 			sb.append(String.format(Locale.ROOT,
-				"Culling por oclusão -> ticks de entidade pulados: %d | renders de entidade cortados: %d | amostras de animateTick puladas: %d%n",
+				"Occlusion culling -> entity ticks skipped: %d | entities not drawn: %d | animateTick samples skipped: %d%n",
 				entityTicksCulled, entityRendersCulled, animateSamplesSkipped));
 			long facingTotal = facingQuadsCulled + facingQuadsDrawn;
 			sb.append(String.format(Locale.ROOT,
-				"Culling por direção -> quads cortados: %d de %d (%.1f%%) nos frames em que os comandos foram remontados%n",
+				"Facing culling -> quads culled: %d of %d (%.1f%%) in the frames that rebuilt the commands%n",
 				facingQuadsCulled, facingTotal, facingTotal > 0 ? facingQuadsCulled * 100.0 / facingTotal : 0.0));
 			sb.append(hudSummary);
 			return sb.toString();
@@ -529,9 +529,9 @@ public final class ButterBenchmark {
 			}
 			if (spikeOtherMs > bestMs) {
 				bestMs = spikeOtherMs;
-				best = "Outros";
+				best = "Other";
 			}
-			return String.format(Locale.ROOT, "%s (%.1f ms de %.1f ms)", best, Math.max(0.0, bestMs), spikeAvgFrameMs);
+			return String.format(Locale.ROOT, "%s (%.1f of %.1f ms)", best, Math.max(0.0, bestMs), spikeAvgFrameMs);
 		}
 	}
 
@@ -554,20 +554,17 @@ public final class ButterBenchmark {
 	}
 
 	/**
-	 * Which collector the game runs with, heap size and pauses during the bench. Pauses that land in
-	 * a frame show up as its spike; G1's young pauses in a big modpack heap are often 10-30 ms, while
-	 * ZGC (Java 21+) pauses stay under 1 ms, so a hint is printed when the pauses are long.
+	 * Which collector the game runs with, heap size and pauses during the run. Pauses that land in a frame show up as its
+	 * spike. No collector is recommended: one with shorter pauses can cost far more FPS than the pauses did.
 	 */
 	private String gcText() {
 		try {
 			StringBuilder names = new StringBuilder();
-			boolean lowPause = false;
 			for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
 				if (names.length() > 0) {
 					names.append(", ");
 				}
 				names.append(bean.getName());
-				lowPause |= bean.getName().contains("ZGC") || bean.getName().contains("Shenandoah");
 			}
 			long[] now = gcPauseTotals();
 			long count = now[0] - startGc[0];
@@ -576,14 +573,11 @@ public final class ButterBenchmark {
 			double seconds = Math.max(1e-3, (System.nanoTime() - startTimeNanos) / 1e9);
 			long heapMb = Runtime.getRuntime().maxMemory() >> 20;
 			double perSecond = count / seconds;
-			StringBuilder hint = new StringBuilder();
-			if (!lowPause && avg >= 8.0) {
-				hint.append(" -> pausas longas: nos argumentos da JVM do launcher, trocar o coletor por -XX:+UseZGC costuma tirar esses picos");
-			}
+			String hint = "";
 			if (perSecond >= 1.5 && heapMb < 6144) {
-				hint.append(hint.length() > 0 ? "; " : " -> ").append("coletas frequentes com heap pequeno: -Xmx6G ou mais deixa o coletor rodar menos vezes");
+				hint = " -> many collections in a small heap: with -Xmx6G or more the collector runs less often";
 			} else if (perSecond >= 1.5) {
-				hint.append(hint.length() > 0 ? "; " : " -> ").append("coletas frequentes: veja quem mais aloca no arquivo de alocações deste bench");
+				hint = " -> many collections: this run's allocations file shows what allocates the most";
 			}
 			StringBuilder flags = new StringBuilder();
 			for (String arg : java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments()) {
@@ -592,8 +586,8 @@ public final class ButterBenchmark {
 					flags.append(flags.length() > 0 ? " " : "").append(arg);
 				}
 			}
-			return String.format(Locale.ROOT, "JVM -> coletor: %s | heap máx: %d MB | argumentos: %s | pausas no bench: %d (%.1f por segundo, %.1f ms em média, %d ms no total)%s%n",
-				names, heapMb, flags.length() > 0 ? flags : "(padrão)", count, perSecond, avg, millis, hint);
+			return String.format(Locale.ROOT, "JVM -> collector: %s | max heap: %d MB | arguments: %s | pauses in this run: %d (%.1f per second, %.1f ms on average, %d ms in total)%s%n",
+				names, heapMb, flags.length() > 0 ? flags : "(default)", count, perSecond, avg, millis, hint);
 		} catch (Throwable t) {
 			return "";
 		}
@@ -607,9 +601,9 @@ public final class ButterBenchmark {
 			long sorts = d.insertionSorts() + d.radixSorts() + d.topoSorts();
 			double avgUs = sorts > 0 ? d.sortNanos() / 1e3 / sorts : 0.0;
 			return String.format(Locale.ROOT,
-				"Ordenação translúcida (seções) -> sem ordem: %d | por plano: %d (topológica: %d) | por distância: %d%n"
-					+ "Ordenação translúcida (bench) -> disparos por plano: %d (%d que o vanilla não veria) | por distância: %d | evitadas: %d por plano, %d por distância | adiadas: %d%n"
-					+ "Ordenação translúcida (custo) -> %d ordenações (%d topológicas, %d no eixo, %d radix, %d inserção, %d ciclos→distância) | %d quads | %.1f µs em média, nas workers%n",
+				"Translucent sorting (sections) -> no order needed: %d | by plane: %d (topological: %d) | by distance: %d%n"
+					+ "Translucent sorting (this run) -> triggered by plane: %d (%d vanilla would miss) | by distance: %d | avoided: %d by plane, %d by distance | put off: %d%n"
+					+ "Translucent sorting (cost) -> %d sorts (%d topological, %d on an axis, %d radix, %d insertion, %d cycles sorted by distance) | %d quads | %.1f µs on average, on the workers%n",
 				classes[0], classes[1], classes[3], classes[2],
 				d.planeTriggers(), d.forcedResorts(), d.distanceTriggers(), d.skippedStatic(), d.skippedDynamic(), d.deferred(),
 				sorts + d.topoCycles(), d.topoSorts(), d.axisSorts(), d.radixSorts(), d.insertionSorts(), d.topoCycles(),
@@ -668,26 +662,25 @@ public final class ButterBenchmark {
 				Locale.ROOT,
 				"""
 				==================== Butter Benchmark Report ====================
-				Versão / Perfil         : Butter %s | %s
-				Duração / Quadros       : %.2f s (%d frames)
-				FPS (Médio / 1%% / 0.1%%): %.1f | %.1f | %.1f FPS
-				Frametime (Méd/p95/p99) : %.2f | %.2f | %.2f ms (Pior: %.2f ms)
-				Chunks (média / total)  : %.3f ms/frame (%.1f ms total)
-				Visibilidade (média/tot): %.3f ms/frame (%.1f ms total)
-				Block Entities (méd/tot): %.3f ms/frame (%.1f ms total)
-				--- Diagnóstico Real de Execução (delta 15s) ---
-				Despacho Butter (sec/reg/bat): %d seções | %d regiões | %d multi-draw batches
-				Fallbacks p/ VanillaChunks   : %d | Fallbacks gerais: %d
-				Mesher (tot/fast/cust/FB/trip): %d / %d / %d / %d (trip=%s) | %d faces podadas | %d quads mods
-				Vértices Compactos (16B)     : %d vértices escritos | Abaixo dos pés: %d blocos
-				Faces oclusas totais         : %d | VisGraph (vis/pod/pés): %d / %d / %d
-				Regiões (reagrup/cache)      : %d / %d hits | VisCache (vis/fast): %d / %d hits
-				Hot-path região tempo        : %.2f ms total
-				Cache Slice / AO hits        : %d BlockState / %d AO+Fluido
-				Translucency (agend/pul/adi/up): %d agend | %d trigger-skip (tot %d) | %d adiad | %d idx-up
-				Entidades/Partíc/Sprites/Mod : %d BE-cull | %d mob-throt | %d partíc | %d sprites | %d debounce
-				Arena Vulkan (seg/reus)      : %d segs | %d reusos (%d KB)
-				Arquivo salvo                : config/butter-benchmarks/%s (.json / .txt)
+				Version / Profile       : Butter %s | %s
+				Duration / Frames       : %.2f s (%d frames)
+				FPS (avg / 1%% / 0.1%%)   : %.1f | %.1f | %.1f FPS
+				Frame time (avg/p95/p99): %.2f | %.2f | %.2f ms (worst: %.2f ms)
+				Chunks (avg / total)    : %.3f ms/frame (%.1f ms total)
+				Visibility (avg / total): %.3f ms/frame (%.1f ms total)
+				Block entities (avg/tot): %.3f ms/frame (%.1f ms total)
+				--- Counters during the run ---
+				Drawn by Butter         : %d sections | %d regions | %d multi-draw batches
+				Drawn by the game       : %d frames | Fallbacks: %d
+				Sections built          : %d (%d fast path, %d with mod blocks, %d by the game; stopped: %s) | %d faces culled | %d quads of mod blocks
+				Compact vertices        : %d written | Blocks left out below the feet: %d
+				Covered faces, total    : %d | Visible sections: %d checked, %d dropped
+				Regions                 : %d grouped frames | %d reused | %.2f ms in total
+				Cache hits              : %d block states | %d ambient occlusion and fluids
+				Translucent sorting     : %d scheduled | %d not needed (%d by threshold) | %d put off | %d index uploads
+				Left out                : %d block entities | %d distant entities | %d particles | %d repeated rebuilds
+				GPU buffers             : %d segments | %d reused (%d KB)
+				Saved as                : config/butter-benchmarks/%s (.json / .txt)
 				=================================================================
 				""",
 				resolveButterVersion(),
@@ -724,11 +717,8 @@ public final class ButterBenchmark {
 				d.omittedFaces(),
 				d.sectionsVisited(),
 				d.sectionsCulledByVisGraph(),
-				d.sectionsCulledBelowFeet(),
 				d.regionGroupedFrames(),
 				d.regionFastPathHits(),
-				d.visibilityCacheHits(),
-				d.visGraphFastPathHits(),
 				d.hotPathNanos() / 1_000_000.0,
 				d.contiguousBlockStateHits(),
 				d.aoCacheHits(),
@@ -738,9 +728,8 @@ public final class ButterBenchmark {
 				d.translucentSortsDeferred(),
 				d.translucentIndexUploads(),
 				d.culledBlockEntities(),
-				d.throttledEntities(),
+				d.culledDistantEntities(),
 				d.skippedParticleUpdates(),
-				d.skippedAnimatedSprites(),
 				d.debouncedSectionRebuilds(),
 				d.arenaActiveSegments(),
 				d.arenaReusedAllocations(),
@@ -890,9 +879,7 @@ public final class ButterBenchmark {
 				Component.translatable(
 					"butter.bench.diag_line_3",
 					Long.toString(d.sectionsVisited()),
-					Long.toString(d.sectionsCulledByVisGraph()),
-					Long.toString(d.sectionsCulledBelowFeet()),
-					Long.toString(d.visibilityCacheHits())
+					Long.toString(d.sectionsCulledByVisGraph())
 				).withStyle(ChatFormatting.GRAY),
 				Component.translatable(
 					"butter.bench.diag_line_4",
@@ -903,23 +890,22 @@ public final class ButterBenchmark {
 				Component.translatable(
 					"butter.bench.diag_line_5",
 					Long.toString(d.culledBlockEntities()),
-					Long.toString(d.throttledEntities()),
+					Long.toString(d.culledDistantEntities()),
 					Long.toString(d.skippedParticleUpdates()),
-					Long.toString(d.skippedAnimatedSprites()),
 					Long.toString(d.debouncedSectionRebuilds())
 				).withStyle(ChatFormatting.GRAY),
-				Component.literal(String.format(Locale.ROOT,
-					"Picos -> %d frames >%.1f ms | fase dominante: %s",
-					phases != null ? phases.spikeFrames() : 0,
-					phases != null ? phases.spikeThresholdMs() : 0.0,
-					phases != null ? phases.dominantSpikePhase() : "—"
-				)).withStyle(ChatFormatting.LIGHT_PURPLE),
-				Component.literal(String.format(Locale.ROOT,
-					"Oclusão -> ticks pulados: %d | renders cortados: %d | animateTick pulados: %d",
-					phases != null ? phases.entityTicksCulled() : 0L,
-					phases != null ? phases.entityRendersCulled() : 0L,
-					phases != null ? phases.animateSamplesSkipped() : 0L
-				)).withStyle(ChatFormatting.LIGHT_PURPLE),
+				Component.translatable(
+					"butter.bench.spikes_line",
+					Integer.toString(phases != null ? phases.spikeFrames() : 0),
+					String.format(Locale.ROOT, "%.1f", phases != null ? phases.spikeThresholdMs() : 0.0),
+					phases != null ? phases.dominantSpikePhase() : "-"
+				).withStyle(ChatFormatting.LIGHT_PURPLE),
+				Component.translatable(
+					"butter.bench.occlusion_line",
+					Long.toString(phases != null ? phases.entityTicksCulled() : 0L),
+					Long.toString(phases != null ? phases.entityRendersCulled() : 0L),
+					Long.toString(phases != null ? phases.animateSamplesSkipped() : 0L)
+				).withStyle(ChatFormatting.LIGHT_PURPLE),
 				Component.translatable("butter.bench.saved_log", reportFileName).withStyle(ChatFormatting.DARK_GRAY)
 			);
 		}

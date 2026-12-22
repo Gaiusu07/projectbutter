@@ -52,6 +52,11 @@ public final class GpuLimitMonitor {
 		return waitShare;
 	}
 
+	/** Render thread: waited this long for the GPU somewhere other than the submit, as low latency mode does. */
+	public void onWait(long waitedNanos) {
+		waitNanos += waitedNanos;
+	}
+
 	/** Render thread: a frame was submitted after waiting this long for the GPU. */
 	public void onSubmit(long waitedNanos) {
 		long now = System.nanoTime();

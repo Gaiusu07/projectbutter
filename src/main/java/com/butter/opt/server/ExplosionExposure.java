@@ -61,15 +61,15 @@ public final class ExplosionExposure {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Dano de explosão -> feito pelo Lithium" + System.lineSeparator();
+			return "Explosion damage -> done by Lithium" + System.lineSeparator();
 		}
 		if (SLABBED) {
-			return "Dano de explosão -> pulado (Slabbed)" + System.lineSeparator();
+			return "Explosion damage -> skipped (Slabbed)" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Dano de explosão -> desligado" + System.lineSeparator();
+			return "Explosion damage -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Dano de explosão -> %d linhas, %d blocos lidos, %d lembrados%n",
+		return String.format(Locale.ROOT, "Explosion damage -> %d lines, %d blocks read, %d remembered%n",
 			lines - start[0], blocksRead - start[1], blocksRemembered - start[2]);
 	}
 

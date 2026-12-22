@@ -64,9 +64,9 @@ public final class ForcedTranslucentDowngrade {
 	public static String statsText() {
 		long forced = FORCED.sum();
 		if (!isEnabled()) {
-			return "Translúcidos forçados -> desligado" + System.lineSeparator();
+			return "Forced translucent -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Translúcidos forçados -> %d de %d faces assadas foram para a camada sólida (pixels opacos)%n",
+		return String.format(Locale.ROOT, "Forced translucent -> %d of %d baked faces went to the solid layer (opaque pixels)%n",
 			DOWNGRADED.sum(), forced);
 	}
 }

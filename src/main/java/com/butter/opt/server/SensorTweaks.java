@@ -52,12 +52,12 @@ public final class SensorTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Sensores dos mobs -> desligado (Lithium instalado)" + System.lineSeparator();
+			return "Mob sensors -> off (Lithium installed)" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Sensores dos mobs -> desligado" + System.lineSeparator();
+			return "Mob sensors -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Sensores dos mobs -> %d buscas de jogadores sem streams, itens: %d ordenados e %d descartados antes, %d varreduras de posto secundário puladas%n",
+		return String.format(Locale.ROOT, "Mob sensors -> %d player searches without streams, items: %d sorted and %d ruled out before, %d secondary job site scans skipped%n",
 			playerScans - start[0], itemsKept - start[1], itemsDropped - start[2], jobScansSkipped - start[3]);
 	}
 }

@@ -63,7 +63,7 @@ public final class TerrainGpuStats {
 		 */
 		public String toText(int vertexBytes, long frames) {
 			if (dispatchFrames <= 0) {
-				return "GPU do terreno -> Butter não desenhou o terreno neste bench (vanilla ou outro mod estava no controle).\n";
+				return "Terrain on the GPU -> Butter did not draw the terrain in this run (the game or another mod did).\n";
 			}
 			double f = dispatchFrames;
 			long quads = quadsDrawn + quadsSkippedByFacing;
@@ -71,14 +71,14 @@ public final class TerrainGpuStats {
 			double skippedVertsPerFrame = quadsSkippedByFacing * 4.0 / f;
 			StringBuilder sb = new StringBuilder();
 			sb.append(String.format(Locale.ROOT,
-				"GPU do terreno (por frame desenhado, %d frames) -> multi-draws: %.1f | comandos indiretos: %.0f | seções-camada: %.0f (o vanilla enviaria %.0f comandos inteiros)%n",
+				"Terrain on the GPU (per frame drawn, %d frames) -> multi-draws: %.1f | indirect commands: %.0f | section layers: %.0f (vanilla would send %.0f whole commands)%n",
 				dispatchFrames, multiDrawCalls / f, indirectCommands / f, sectionLayers / f, sectionLayers / f));
 			sb.append(String.format(Locale.ROOT,
-				"  Culling por direção na submissão: %.0f quads desenhados, %.0f pulados (%.1f%%) = %.0f vértices / %.2f MB de vértices a menos por frame%n",
+				"  Facing culling on submit: %.0f quads drawn, %.0f skipped (%.1f%%) = %.0f vertices / %.2f MB of vertices less per frame%n",
 				quadsDrawn / f, quadsSkippedByFacing / f, skippedPct, skippedVertsPerFrame, skippedVertsPerFrame * vertexBytes / (1024.0 * 1024.0)));
 			double fr = Math.max(1, frames);
 			sb.append(String.format(Locale.ROOT,
-				"  Staging: malhas %.1f KB/frame (%.1f MB no total) | info+comandos %.1f KB/frame | comandos reaproveitados em %.0f%% dos frames | desfragmentação: %d movimentos (%.1f MB copiados na GPU)%n",
+				"  Staging: meshes %.1f KB/frame (%.1f MB in total) | info+commands %.1f KB/frame | commands reused in %.0f%% of the frames | defragmentation: %d moves (%.1f MB copied on the GPU)%n",
 				meshUploadBytes / 1024.0 / fr, meshUploadBytes / (1024.0 * 1024.0), frameUploadBytes / 1024.0 / fr,
 				100.0 * commandReuseFrames / f, defragMoves, defragBytes / (1024.0 * 1024.0)));
 			return sb.toString();

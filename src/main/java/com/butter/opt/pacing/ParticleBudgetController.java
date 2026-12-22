@@ -3,7 +3,6 @@ package com.butter.opt.pacing;
 import com.butter.learning.WorldPatternLearner;
 import com.butter.metrics.ButterDiagnostics;
 import com.butter.mixin.pacing.ParticleEngineAccessor;
-import com.butter.opt.visibility.ViewDrivenVisibilityEngine;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.Particle;
@@ -95,7 +94,6 @@ public final class ParticleBudgetController {
 		int tickedCount = 0;
 		int hiddenTicked = 0;
 		Vec3 camPos = getCameraPosSafe();
-		ViewDrivenVisibilityEngine vis = ViewDrivenVisibilityEngine.getInstance();
 		com.butter.opt.visibility.SectionOcclusionOracle occlusion = com.butter.opt.visibility.SectionOcclusionOracle.getInstance();
 		ButterDiagnostics diagnostics = ButterDiagnostics.getInstance();
 
@@ -125,7 +123,7 @@ public final class ParticleBudgetController {
 							SectionPos.blockToSectionCoord(py),
 							SectionPos.blockToSectionCoord(pz)
 						);
-						if (!vis.isSectionVisibleOrNear(secNode) || occlusion.isSectionHidden(secNode)) {
+						if (occlusion.isSectionHidden(secNode)) {
 							// Hidden: tick 1 in 4 so it still ages and dies instead of piling up.
 							if (((groupTick + i) & 3) != 0 || hiddenTicked >= tickCap) {
 								skipUpdate = true;
@@ -211,10 +209,7 @@ public final class ParticleBudgetController {
 			SectionPos.blockToSectionCoord(y),
 			SectionPos.blockToSectionCoord(z)
 		);
-		// Butter's view-driven filter only judges sections while underground; the occlusion graph
-		// (plus cave culling) also hides sections behind terrain when the camera is outdoors.
-		return ViewDrivenVisibilityEngine.getInstance().isSectionVisibleOrNear(secNode)
-			&& !com.butter.opt.visibility.SectionOcclusionOracle.getInstance().isSectionHidden(secNode);
+		return !com.butter.opt.visibility.SectionOcclusionOracle.getInstance().isSectionHidden(secNode);
 	}
 
 	private static Vec3 getCameraPosSafe() {

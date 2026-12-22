@@ -6,44 +6,27 @@ import com.butter.metrics.ButterDiagnostics;
 import com.butter.opt.chunk.mesh.ButterSectionSlice;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Arrays;
-import java.util.IdentityHashMap;
-import java.util.Map;
 
 /**
- * Spatial per-section cache for biome color tint sampling and 18x18x18 smooth-lighting
- * neighbor lookups during {@code RenderSectionRegion} meshing.
+ * Per-section cache of the 18x18x18 blocks and light levels read during {@code RenderSectionRegion} meshing.
  */
 public final class SectionBiomeLightCache {
-	private static final int REGION_XZ_SIZE = 48; // 3x3 sections around center
-	private static final int TINT_UNSET = Integer.MIN_VALUE;
-	private static final int FAST_RESOLVER_SLOTS = 4;
-
 	private static final int LIGHT_BOX_SIZE = 18; // 16 + 1 border on each side for AO/smooth lighting
 	private static final int LIGHT_LAYER_STRIDE = LIGHT_BOX_SIZE * LIGHT_BOX_SIZE * LIGHT_BOX_SIZE;
 	private static final byte LIGHT_UNSET = -1;
 	private static final ThreadLocal<ThreadBlockSlice> THREAD_SLICE = ThreadLocal.withInitial(ThreadBlockSlice::new);
 
-	private final int minRegionBlockX;
-	private final int minRegionBlockZ;
 	private final int minLightBlockX;
 	private final int minLightBlockY;
 	private final int minLightBlockZ;
 
-	private final ColorResolver[] fastResolvers = new ColorResolver[FAST_RESOLVER_SLOTS];
-	private final int[][] fastTables = new int[FAST_RESOLVER_SLOTS][];
-	private volatile int fastCount = 0;
-
-	private final Map<ColorResolver, int[]> tintCache = new IdentityHashMap<>(4);
 	private final byte[] lightCache = new byte[2 * LIGHT_LAYER_STRIDE];
 
 	public SectionBiomeLightCache(int minSectionX, int minSectionY, int minSectionZ) {
-		this.minRegionBlockX = minSectionX << 4;
-		this.minRegionBlockZ = minSectionZ << 4;
 		this.minLightBlockX = ((minSectionX + 1) << 4) - 1;
 		this.minLightBlockY = ((minSectionY + 1) << 4) - 1;
 		this.minLightBlockZ = ((minSectionZ + 1) << 4) - 1;
@@ -55,87 +38,6 @@ public final class SectionBiomeLightCache {
 		return config.general.modEnabled
 			&& config.modpackEntities.modpackAutoCompat
 			&& config.modpackEntities.cacheSectionBiomeLightBlend;
-	}
-
-	/**
-	 * Looks up a cached biome tint sample for {@code (pos.getX(), pos.getZ())} and {@code resolver}.
-	 *
-	 * @return cached ARGB color or {@link Integer#MIN_VALUE} on cache miss or out-of-bounds.
-	 */
-	public int getCachedTint(BlockPos pos, ColorResolver resolver) {
-		if (pos == null) {
-			return TINT_UNSET;
-		}
-		return getCachedTint(pos.getX(), pos.getZ(), resolver);
-	}
-
-	public int getCachedTint(int x, int z, ColorResolver resolver) {
-		if (resolver == null) {
-			return TINT_UNSET;
-		}
-		int lx = x - minRegionBlockX;
-		int lz = z - minRegionBlockZ;
-		if (lx < 0 || lx >= REGION_XZ_SIZE || lz < 0 || lz >= REGION_XZ_SIZE) {
-			return TINT_UNSET;
-		}
-		int count = fastCount;
-		for (int i = 0; i < count; i++) {
-			if (fastResolvers[i] == resolver) {
-				int[] table = fastTables[i];
-				return table != null ? table[lx * REGION_XZ_SIZE + lz] : TINT_UNSET;
-			}
-		}
-		int[] table;
-		synchronized (tintCache) {
-			table = tintCache.get(resolver);
-		}
-		if (table == null) {
-			return TINT_UNSET;
-		}
-		return table[lx * REGION_XZ_SIZE + lz];
-	}
-
-	public void putCachedTint(BlockPos pos, ColorResolver resolver, int color) {
-		if (pos == null) {
-			return;
-		}
-		putCachedTint(pos.getX(), pos.getZ(), resolver, color);
-	}
-
-	public void putCachedTint(int x, int z, ColorResolver resolver, int color) {
-		if (resolver == null || color == TINT_UNSET) {
-			return;
-		}
-		int lx = x - minRegionBlockX;
-		int lz = z - minRegionBlockZ;
-		if (lx < 0 || lx >= REGION_XZ_SIZE || lz < 0 || lz >= REGION_XZ_SIZE) {
-			return;
-		}
-		int[] table = null;
-		int count = fastCount;
-		for (int i = 0; i < count; i++) {
-			if (fastResolvers[i] == resolver) {
-				table = fastTables[i];
-				break;
-			}
-		}
-		if (table == null) {
-			synchronized (tintCache) {
-				table = tintCache.get(resolver);
-				if (table == null) {
-					table = new int[REGION_XZ_SIZE * REGION_XZ_SIZE];
-					Arrays.fill(table, TINT_UNSET);
-					tintCache.put(resolver, table);
-					if (fastCount < FAST_RESOLVER_SLOTS) {
-						int slot = fastCount;
-						fastTables[slot] = table;
-						fastResolvers[slot] = resolver;
-						fastCount = slot + 1;
-					}
-				}
-			}
-		}
-		table[lx * REGION_XZ_SIZE + lz] = color;
 	}
 
 	/**

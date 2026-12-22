@@ -9,7 +9,6 @@ import com.butter.opt.chunk.mesh.ButterSectionSlice;
 import com.butter.opt.chunk.mesh.FacingGroupsHolder;
 import com.butter.opt.chunk.mesh.QuadFacingSorter;
 import com.butter.opt.chunk.vertex.CompactTerrainCodec;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.butter.opt.translucency.AsyncTranslucencySorter;
 import com.butter.opt.translucency.TranslucentGeometryCollector;
 import com.butter.opt.translucency.TranslucentSectionData;
@@ -333,6 +332,7 @@ public final class SectionMeshCache {
 		bits = bits << 1 | (config.vulkanChunk.leanMeshCulling ? 1 : 0);
 		bits = bits << 1 | (config.vulkanChunk.omitOccludedConnectedFaces ? 1 : 0);
 		bits = bits << 1 | (config.vulkanChunk.opaqueTranslucentToSolid ? 1 : 0);
+		bits = bits << 1 | (config.vulkanChunk.frapiButterLighting ? 1 : 0);
 		bits = bits << 1 | (config.visibility.directionalFaceCulling ? 1 : 0);
 		bits = bits << 2 | (LeafFaceCulling.mode & 3);
 		long h = mix(3L, bits);
@@ -395,12 +395,6 @@ public final class SectionMeshCache {
 		holder.butter$setLodLevel(in.get());
 		results.visibilitySet = DirectionalVisGraph.toVisibilitySet(in.getLong());
 		holder.butter$setGeometryBounds(in.getLong());
-		Identifier[] sprites = new Identifier[in.getShort()];
-		for (int i = 0; i < sprites.length; i++) {
-			int length = in.getShort();
-			sprites[i] = Identifier.parse(new String(raw, in.position(), length, StandardCharsets.UTF_8));
-			in.position(in.position() + length);
-		}
 		int compactMask = 0;
 		TranslucentSectionData translucent = null;
 		for (int n = in.get(); n > 0; n--) {
@@ -442,11 +436,10 @@ public final class SectionMeshCache {
 		}
 		holder.butter$setCompactLayerMask(compactMask);
 		AsyncTranslucencySorter.getInstance().registerSectionData(node, translucent != null ? translucent : TranslucentSectionData.none(node));
-		SmartTextureAnimationController.getInstance().registerSectionAnimatedSprites(node, sprites.length == 0 ? null : sprites);
 	}
 
 	/** After building, while the snapshot is still there: notes what was read, if the section can be stored at all. */
-	public void recordReads(ButterSectionSlice slice, long visibility, int lodLevel, Collection<Identifier> sprites, boolean storable) {
+	public void recordReads(ButterSectionSlice slice, long visibility, int lodLevel, boolean storable) {
 		Job job = jobs.get();
 		if (job.target == null) {
 			return;
@@ -463,11 +456,7 @@ public final class SectionMeshCache {
 		ByteBuffer out = job.payload.room(32);
 		out.put((byte) lodLevel).putLong(visibility);
 		job.boundsAt = out.position(); // only known later; finish() fills them in
-		out.putLong(0L).putShort((short) sprites.size());
-		for (Identifier sprite : sprites) {
-			byte[] name = sprite.toString().getBytes(StandardCharsets.UTF_8);
-			job.payload.room(2 + name.length).putShort((short) name.length).put(name);
-		}
+		out.putLong(0L);
 		job.storing = true;
 	}
 

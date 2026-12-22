@@ -7,7 +7,7 @@ import com.butter.opt.pacing.FramePacingBudget;
 /**
  * The benchmark's allocation report (per thread, per render phase and, through JFR sampling, per mod and code
  * location) for normal play: it starts when a world is joined and is written when it is left, to the log and to
- * config/butter-benchmarks/mundo-*-alocacoes.txt. Off by default; JFR sampling is throttled, so its cost is small.
+ * config/butter-benchmarks/world-*-allocations.txt. Off by default; JFR sampling is throttled, so its cost is small.
  */
 public final class WorldAllocationReport {
 	private static AllocationProfiler.Session session;
@@ -37,7 +37,7 @@ public final class WorldAllocationReport {
 		}
 		try {
 			int frames = (int) Math.max(0L, FramePacingBudget.getInstance().getFrameNumber() - startFrame);
-			String name = "mundo-" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+			String name = "world-" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
 			String text = AllocationProfiler.getInstance().finish(s, frames, name);
 			for (String line : text.split("\n")) {
 				if (!line.isBlank()) {

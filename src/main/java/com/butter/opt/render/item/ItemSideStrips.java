@@ -185,12 +185,12 @@ public final class ItemSideStrips {
 	public static String statsText() {
 		long models = MODELS.sum();
 		if (!isEnabled() && models == 0) {
-			return "Itens gerados -> faixas laterais desligadas" + (tripped ? " (após erro, veja o log)" : "") + System.lineSeparator();
+			return "Generated items -> side strips off" + (tripped ? " (after an error, see the log)" : "") + System.lineSeparator();
 		}
 		long vanilla = VANILLA_FACES.sum();
 		long merged = MERGED_FACES.sum();
 		return String.format(java.util.Locale.ROOT,
-			"Itens gerados -> %d modelos com faces laterais em faixas: %d quads laterais em vez de %d (%.0f%% a menos)%n",
+			"Generated items -> %d models with side faces in strips: %d side quads instead of %d (%.0f%% fewer)%n",
 			models, merged, vanilla, vanilla > 0 ? 100.0 * (vanilla - merged) / vanilla : 0.0);
 	}
 }

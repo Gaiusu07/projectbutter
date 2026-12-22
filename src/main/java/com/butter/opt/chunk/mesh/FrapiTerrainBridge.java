@@ -8,18 +8,12 @@ import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
 import net.fabricmc.fabric.api.client.renderer.v1.model.FabricBlockStateModel;
 import net.fabricmc.fabric.api.client.renderer.v1.model.FabricBlockStateModelPart;
 import net.fabricmc.fabric.api.client.renderer.v1.render.AltModelBlockRenderer;
-import net.fabricmc.fabric.api.client.renderer.v1.sprite.FabricTextureAtlas;
-import net.fabricmc.fabric.api.client.renderer.v1.sprite.SpriteFinder;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.client.renderer.texture.TextureAtlas;
-import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
@@ -27,7 +21,6 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.lang.reflect.Method;
 import java.util.List;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -54,9 +47,6 @@ final class FrapiTerrainBridge {
 			return overrides(type, FabricBlockStateModelPart.class, "emitQuads", QuadEmitter.class, Predicate.class);
 		}
 	};
-
-	private static volatile TextureAtlas cachedAtlas;
-	private static volatile SpriteFinder cachedSpriteFinder;
 
 	private FrapiTerrainBridge() {
 	}
@@ -103,7 +93,6 @@ final class FrapiTerrainBridge {
 		boolean ambientOcclusion,
 		BlockColors blockColors,
 		Function<ChunkSectionLayer, VertexConsumer> layerOutput,
-		Consumer<TextureAtlasSprite> spriteSink,
 		boolean fastLaneEnabled
 	) {
 		try {
@@ -111,30 +100,9 @@ final class FrapiTerrainBridge {
 			if (renderer == null) {
 				return null;
 			}
-			return new Context(renderer, ambientOcclusion, blockColors, layerOutput, spriteSink, fastLaneEnabled);
+			return new Context(renderer, ambientOcclusion, blockColors, layerOutput, fastLaneEnabled);
 		} catch (Throwable t) {
 			ButterClientMod.LOGGER.warn("[Butter] Fabric Renderer API unavailable; custom-emitting models use the static path.", t);
-			return null;
-		}
-	}
-
-	/** Block-atlas sprite finder, resolved lazily; null when unavailable. */
-	private static SpriteFinder spriteFinder() {
-		try {
-			Minecraft mc = Minecraft.getInstance();
-			if (mc == null) {
-				return null;
-			}
-			AbstractTexture texture = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
-			if (!(texture instanceof TextureAtlas atlas)) {
-				return null;
-			}
-			if (atlas != cachedAtlas) {
-				cachedSpriteFinder = ((FabricTextureAtlas) atlas).spriteFinder();
-				cachedAtlas = atlas;
-			}
-			return cachedSpriteFinder;
-		} catch (Throwable t) {
 			return null;
 		}
 	}
@@ -145,31 +113,22 @@ final class FrapiTerrainBridge {
 		private final AltModelBlockRenderer renderer;
 		private final QuadEmitter emitter;
 		private final Function<ChunkSectionLayer, VertexConsumer> layerOutput;
-		private final Consumer<TextureAtlasSprite> spriteSink;
 		private long emittedQuads = 0L;
-		private SpriteFinder sectionSpriteFinder;
 		/** Butter's own culling and lighting for plain cube faces; null when off in the config. */
 		private final FrapiFastLane fastLane;
 		private long laneBlocks = 0L;
 		private long laneNanos = 0L;
-
-		/** Call once per section: re-resolves the atlas sprite finder (it changes on resource reload). */
-		void beginSection() {
-			sectionSpriteFinder = spriteFinder();
-		}
 
 		private Context(
 			Renderer frapi,
 			boolean ambientOcclusion,
 			BlockColors blockColors,
 			Function<ChunkSectionLayer, VertexConsumer> layerOutput,
-			Consumer<TextureAtlasSprite> spriteSink,
 			boolean fastLaneEnabled
 		) {
 			this.ambientOcclusion = ambientOcclusion;
 			this.blockColors = blockColors;
 			this.layerOutput = layerOutput;
-			this.spriteSink = spriteSink;
 			// Same arguments Fabric API uses for vanilla's SectionCompiler (cutout leaves on).
 			this.renderer = frapi.altModelBlockRenderer(ambientOcclusion, true, blockColors);
 			this.emitter = frapi.quadEmitter(this::onQuad);
@@ -198,13 +157,6 @@ final class FrapiTerrainBridge {
 		private void onQuad(MutableQuadView quad) {
 			quad.buffer(OverlayTexture.NO_OVERLAY, layerOutput.apply(quad.chunkLayer()));
 			emittedQuads++;
-			SpriteFinder finder = sectionSpriteFinder;
-			if (finder != null) {
-				TextureAtlasSprite sprite = finder.find(quad);
-				if (sprite != null && sprite.isAnimated()) {
-					spriteSink.accept(sprite);
-				}
-			}
 		}
 
 		/**

@@ -103,12 +103,12 @@ public final class GoalTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Goals dos mobs -> feito pelo Lithium" + System.lineSeparator();
+			return "Mob goals -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Goals dos mobs -> desligado" + System.lineSeparator();
+			return "Mob goals -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Goals dos mobs -> buscas de ovo de tartaruga: %d puladas, %d pelo vanilla%n",
+		return String.format(Locale.ROOT, "Mob goals -> turtle egg searches: %d skipped, %d the vanilla way%n",
 			searchesSkipped - start[0], searchesWalked - start[1]);
 	}
 }

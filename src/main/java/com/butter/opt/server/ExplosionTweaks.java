@@ -64,14 +64,14 @@ public final class ExplosionTweaks {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Explosões -> feito pelo Lithium" + System.lineSeparator();
+			return "Explosions -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Explosões -> desligado" + System.lineSeparator();
+			return "Explosions -> off" + System.lineSeparator();
 		}
 		long s = steps - start[1];
 		long r = reads - start[2];
-		return String.format(Locale.ROOT, "Explosões -> %d explosões, %d passos de raio, %d leituras de bloco (%d evitadas)%n",
+		return String.format(Locale.ROOT, "Explosions -> %d explosions, %d ray steps, %d block reads (%d avoided)%n",
 			explosions - start[0], s, r, s - r);
 	}
 

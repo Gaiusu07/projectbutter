@@ -6,7 +6,6 @@ import com.butter.api.vulkan.VulkanFrameContext;
 import com.butter.core.ButterClientMod;
 import com.butter.opt.chunk.VulkanChunkUploadCoalescer;
 import com.butter.opt.chunk.region.TerrainRenderRegionManager;
-import com.butter.opt.quality.SmartTextureAnimationController;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -52,12 +51,6 @@ public class LevelRendererRegionBatchMixin {
 	private TextureManager textureManager;
 
 	@Unique
-	private void butter$observeVisibleSections() {
-		butter$flushUploads();
-		butter$markVisibleAnimatedSections();
-	}
-
-	@Unique
 	private void butter$flushUploads() {
 		try {
 			// Apply staged chunk uploads before this frame's draw commands are built (see
@@ -65,19 +58,6 @@ public class LevelRendererRegionBatchMixin {
 			VulkanChunkUploadCoalescer.getInstance().flushBeforeFramePrepare();
 		} catch (Throwable t) {
 			ButterClientMod.LOGGER.warn("[Butter] Chunk upload flush fallback triggered.", t);
-		}
-	}
-
-	/**
-	 * Marks animated sprites of vanilla's visible sections. Only for frames vanilla draws: when
-	 * Butter draws the terrain, prepareFrameRegions already marks each section it draws.
-	 */
-	@Unique
-	private void butter$markVisibleAnimatedSections() {
-		try {
-			SmartTextureAnimationController.getInstance().markVisibleSections(visibleSections);
-		} catch (Throwable t) {
-			ButterClientMod.LOGGER.warn("[Butter] Visible section observer fallback triggered.", t);
 		}
 	}
 
@@ -109,7 +89,7 @@ public class LevelRendererRegionBatchMixin {
 		manager.clearActiveSentinel();
 		// Non-indirect path: Butter can't draw here, so vanilla must own the geometry.
 		manager.syncOwnership(false);
-		butter$observeVisibleSections();
+		butter$flushUploads();
 	}
 
 	@Inject(method = "prepareChunkRendersIndirect", at = @At("HEAD"), cancellable = true)
@@ -123,7 +103,6 @@ public class LevelRendererRegionBatchMixin {
 		manager.syncOwnership(true);
 		butter$flushUploads();
 		if (!manager.ownsTerrainUploads() || visibleSections == null) {
-			butter$markVisibleAnimatedSections();
 			return;
 		}
 		try {
@@ -142,7 +121,6 @@ public class LevelRendererRegionBatchMixin {
 				com.butter.metrics.ButterMetrics.getInstance().phaseEnd(com.butter.metrics.FramePhase.RENDER_TERRAIN_PREPARE, prepStart);
 			}
 			if (!prepared) {
-				butter$markVisibleAnimatedSections();
 				return;
 			}
 			// Same terrain transform vanilla writes (model-view + block atlas size).
@@ -154,7 +132,6 @@ public class LevelRendererRegionBatchMixin {
 		} catch (Throwable t) {
 			manager.clearActiveSentinel();
 			manager.tripFallback("prepareChunkRendersIndirect", t);
-			butter$markVisibleAnimatedSections();
 		}
 	}
 }

@@ -134,13 +134,13 @@ public final class PacketPacing {
 
 	public static String statsText(long[] start, int benchFrames) {
 		if (!isEnabled()) {
-			return "Pacotes de rede -> espalhamento desligado" + System.lineSeparator();
+			return "Network packets -> spreading off" + System.lineSeparator();
 		}
 		long f = frames - start[0];
 		long s = spreadFrames - start[1];
 		long forced = forcedDrains - start[2];
 		return String.format(Locale.ROOT,
-			"Pacotes de rede -> pior frame %.2f ms, média %.3f ms/frame | %d frames deixaram pacotes para o seguinte, %d esvaziamentos forçados%n",
+			"Network packets -> worst frame %.2f ms, average %.3f ms/frame | %d frames left packets for the next one, %d forced drains%n",
 			benchMaxNanos / 1e6, benchFrames > 0 ? benchTotalNanos / 1e6 / benchFrames : 0.0, s, forced);
 	}
 }

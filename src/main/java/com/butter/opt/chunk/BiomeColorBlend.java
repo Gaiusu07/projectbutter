@@ -2,13 +2,20 @@ package com.butter.opt.chunk;
 
 import com.butter.opt.modpack.SectionBiomeLightCache;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -67,6 +74,93 @@ public final class BiomeColorBlend {
 		}
 		int count = (2 * radius + 1) * (2 * radius + 1);
 		return ARGB.color(red / count, green / count, blue / count);
+	}
+
+	/**
+	 * Marks the columns of a box whose blended colour may change with height: those with more than one biome within reach.
+	 * That includes biomes meeting side by side, because the border between them wanders with the height.
+	 *
+	 * @param mixed bit {@code x * size + z} for each column
+	 */
+	public static void markMixedColumns(ClientLevel level, int minX, int minY, int minZ, int size, long[] mixed) {
+		Arrays.fill(mixed, 0L);
+		int radius = Minecraft.getInstance().options.biomeBlendRadius().get();
+		int above = YIELD ? radius : 0; // the game blends sideways only
+		// Biome cells BiomeManager.getBiome can pick for these blocks.
+		int x0 = (minX - radius - 2) >> 2;
+		int x1 = ((minX + size - 1 + radius - 2) >> 2) + 1;
+		int y0 = (minY - above - 2) >> 2;
+		int y1 = ((minY + size - 1 + above - 2) >> 2) + 1;
+		int z0 = (minZ - radius - 2) >> 2;
+		int z1 = ((minZ + size - 1 + radius - 2) >> 2) + 1;
+		if (isOneBiome(level, x0 >> 2, y0 >> 2, z0 >> 2, x1 >> 2, y1 >> 2, z1 >> 2)) {
+			return;
+		}
+		int width = z1 - z0 + 1;
+		Biome[] cells = new Biome[(x1 - x0 + 1) * width]; // null where the heights differ
+		for (int qx = x0; qx <= x1; qx++) {
+			for (int qz = z0; qz <= z1; qz++) {
+				Biome biome = level.getNoiseBiome(qx, y0, qz).value();
+				for (int qy = y0 + 1; qy <= y1 && biome != null; qy++) {
+					if (level.getNoiseBiome(qx, qy, qz).value() != biome) {
+						biome = null;
+					}
+				}
+				cells[(qx - x0) * width + qz - z0] = biome;
+			}
+		}
+		for (int x = 0; x < size; x++) {
+			int cx0 = ((minX + x - radius - 2) >> 2) - x0;
+			int cx1 = ((minX + x + radius - 2) >> 2) + 1 - x0;
+			for (int z = 0; z < size; z++) {
+				int cz0 = ((minZ + z - radius - 2) >> 2) - z0;
+				int cz1 = ((minZ + z + radius - 2) >> 2) + 1 - z0;
+				if (!isOneBiome(cells, width, cx0, cz0, cx1, cz1)) {
+					int column = x * size + z;
+					mixed[column >> 6] |= 1L << column;
+				}
+			}
+		}
+	}
+
+	private static boolean isOneBiome(Biome[] cells, int width, int x0, int z0, int x1, int z1) {
+		Biome biome = cells[x0 * width + z0];
+		if (biome == null) {
+			return false;
+		}
+		for (int x = x0; x <= x1; x++) {
+			for (int z = z0; z <= z1; z++) {
+				if (cells[x * width + z] != biome) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/** Whether whole chunk sections hold a single biome, the same in all of them: the usual case, seen without reading any cell. */
+	private static boolean isOneBiome(ClientLevel level, int x0, int y0, int z0, int x1, int y1, int z1) {
+		Biome biome = null;
+		for (int x = x0; x <= x1; x++) {
+			for (int z = z0; z <= z1; z++) {
+				ChunkAccess chunk = level.getChunk(x, z, ChunkStatus.BIOMES, false);
+				if (chunk == null) {
+					return false;
+				}
+				for (int y = Math.max(y0, chunk.getMinSectionY()), top = Math.min(y1, chunk.getMaxSectionY()); y <= top; y++) {
+					LevelChunkSection section = chunk.getSection(chunk.getSectionIndexFromSectionY(y));
+					if (!(section.getBiomes() instanceof PalettedContainer<Holder<Biome>> container) || container.bitsPerEntry() != 0) {
+						return false;
+					}
+					Biome here = section.getNoiseBiome(0, 0, 0).value();
+					if (biome != null && here != biome) {
+						return false;
+					}
+					biome = here;
+				}
+			}
+		}
+		return biome != null;
 	}
 
 	/** What one thread remembers. Entries belong to the current {@link #epoch}; older ones do not count. */

@@ -109,12 +109,8 @@ public final class WallCuller {
 			if (!state.hidden && now < state.nextTestNanos) {
 				return false;
 			}
-			if (isExempt(entity)) {
-				state.hidden = false;
-				return false;
-			}
-			EntityRenderer<?, ?> renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
-			if (renderer == null || !isPlain(renderer) || !((EntityRendererCullAccessor) renderer).butter$affectedByCulling(entity)) {
+			EntityRenderer<?, ?> renderer = EntitySafety.isAlwaysKept(entity) ? null : boxedRenderer(entity);
+			if (renderer == null) {
 				state.hidden = false;
 				return false;
 			}
@@ -229,11 +225,21 @@ public final class WallCuller {
 		return state;
 	}
 
-	private static boolean isExempt(Entity entity) {
-		return EntitySafety.isAlwaysKept(entity)
-			|| entity.shouldShowName()
-			|| entity instanceof Display.TextDisplay
-			|| entity instanceof Leashable leashable && leashable.getLeashHolder() != null;
+	/**
+	 * Whether nothing of this entity shows when its box is behind something solid. Not so for what is drawn through walls
+	 * (name tags, text displays) or away from the box (leads, beams, fishing lines, renderers the game never culls).
+	 */
+	boolean showsOnlyInItsBox(Entity entity) {
+		return boxedRenderer(entity) != null;
+	}
+
+	private EntityRenderer<?, ?> boxedRenderer(Entity entity) {
+		if (entity.shouldShowName() || entity instanceof Display.TextDisplay
+			|| entity instanceof Leashable leashable && leashable.getLeashHolder() != null) {
+			return null;
+		}
+		EntityRenderer<?, ?> renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
+		return renderer != null && isPlain(renderer) && ((EntityRendererCullAccessor) renderer).butter$affectedByCulling(entity) ? renderer : null;
 	}
 
 	/** Renderers that decide for themselves when they show (beams, fishing lines) may draw far from their box. */

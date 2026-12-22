@@ -49,13 +49,13 @@ public final class BlockEntitySleep {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Block entities dormindo -> feito pelo Lithium" + System.lineSeparator();
+			return "Sleeping block entities -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Block entities dormindo -> desligado" + System.lineSeparator();
+			return "Sleeping block entities -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Block entities dormindo -> %d adormeceram, %d ticks pulados%s%n",
+		return String.format(Locale.ROOT, "Sleeping block entities -> %d fell asleep, %d ticks skipped%s%n",
 			sleeps - start[0], skippedTicks - start[1],
-			VISUAL_OVERHAUL ? " (fornalhas e suportes de poção acordados por causa do Visual Overhaul)" : "");
+			VISUAL_OVERHAUL ? " (furnaces and brewing stands kept awake because of Visual Overhaul)" : "");
 	}
 }

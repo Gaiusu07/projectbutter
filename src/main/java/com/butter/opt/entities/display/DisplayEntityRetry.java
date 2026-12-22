@@ -59,9 +59,9 @@ public final class DisplayEntityRetry {
 
 	public static String statsText(long[] start) {
 		if (!isEnabled()) {
-			return "Entidades de spawner -> desligado" + System.lineSeparator();
+			return "Spawner entities -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Entidades de spawner -> %d falhas ao criar, %d tentativas repetidas evitadas%n",
+		return String.format(Locale.ROOT, "Spawner entities -> %d failed to be created, %d repeated tries avoided%n",
 			failures - start[0], skipped - start[1]);
 	}
 }

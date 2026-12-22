@@ -123,12 +123,12 @@ public final class HopperSleep {
 
 	public static String statsText(long[] start) {
 		if (ServerTweaks.LITHIUM) {
-			return "Funis dormindo -> feito pelo Lithium" + System.lineSeparator();
+			return "Sleeping hoppers -> done by Lithium" + System.lineSeparator();
 		}
 		if (!isEnabled()) {
-			return "Funis dormindo -> desligado" + System.lineSeparator();
+			return "Sleeping hoppers -> off" + System.lineSeparator();
 		}
-		return String.format(Locale.ROOT, "Funis dormindo -> %d ticks de funil pulados, %d vezes dormiu, %d tentativas sem sucesso, %d dormindo agora%n",
+		return String.format(Locale.ROOT, "Sleeping hoppers -> %d hopper ticks skipped, fell asleep %d times, %d failed tries, %d asleep now%n",
 			ticksSkipped - start[0], sleeps - start[1], failedTries - start[2], sleepers);
 	}
 }

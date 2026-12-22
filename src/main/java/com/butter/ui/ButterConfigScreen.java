@@ -507,15 +507,6 @@ public class ButterConfigScreen extends Screen {
 				}
 				if (this.generalTechnical == true) {
 					sink.accept(boolOption(
-						"butter.option.debug_logging",
-						"butter.option.debug_logging.tooltip",
-						() -> draft.general.debugLogging,
-						v -> draft.general.debugLogging = v,
-						defaults.general.debugLogging
-					));
-				}
-				if (this.generalTechnical == true) {
-					sink.accept(boolOption(
 						"butter.option.bench_allocation_profiling",
 						"butter.option.bench_allocation_profiling.tooltip",
 						() -> draft.general.benchAllocationProfiling,
@@ -633,13 +624,6 @@ public class ButterConfigScreen extends Screen {
 					defaults.vulkanChunk.optimizeChunkMeshUploads
 				));
 				sink.accept(boolOption(
-					"butter.option.async_staging",
-					"butter.option.async_staging.tooltip",
-					() -> draft.vulkanChunk.vulkanAsyncStaging,
-					v -> draft.vulkanChunk.vulkanAsyncStaging = v,
-					defaults.vulkanChunk.vulkanAsyncStaging
-				));
-				sink.accept(boolOption(
 					"butter.option.compact_vertex_layout",
 					"butter.option.compact_vertex_layout.tooltip",
 					() -> draft.vulkanChunk.compactVertexLayout,
@@ -733,27 +717,12 @@ public class ButterConfigScreen extends Screen {
 					defaults.vulkanChunk.meshCacheDiskMb
 				));
 				sink.accept(intOption(
-					"butter.option.max_builds",
-					"butter.option.max_builds.tooltip",
-					1, 16, "butter.ui.unit.builds",
-					() -> draft.vulkanChunk.maxChunkBuildsPerFrame,
-					v -> draft.vulkanChunk.maxChunkBuildsPerFrame = v,
-					defaults.vulkanChunk.maxChunkBuildsPerFrame
-				));
-				sink.accept(intOption(
 					"butter.option.max_uploads",
 					"butter.option.max_uploads.tooltip",
 					1, 16, "butter.ui.unit.uploads",
 					() -> draft.vulkanChunk.maxChunkUploadsPerFrame,
 					v -> draft.vulkanChunk.maxChunkUploadsPerFrame = v,
 					defaults.vulkanChunk.maxChunkUploadsPerFrame
-				));
-				sink.accept(boolOption(
-					"butter.option.prioritize_near",
-					"butter.option.prioritize_near.tooltip",
-					() -> draft.vulkanChunk.prioritizeNearChunks,
-					v -> draft.vulkanChunk.prioritizeNearChunks = v,
-					defaults.vulkanChunk.prioritizeNearChunks
 				));
 				sink.accept(boolOption(
 					"butter.option.defer_distant",
@@ -827,22 +796,6 @@ public class ButterConfigScreen extends Screen {
 					() -> draft.visibility.bitwiseVisibilityGraph,
 					v -> draft.visibility.bitwiseVisibilityGraph = v,
 					defaults.visibility.bitwiseVisibilityGraph
-				));
-				sink.accept(intOption(
-					"butter.option.below_camera_range",
-					"butter.option.below_camera_range.tooltip",
-					0, 128, "butter.ui.unit.blocks",
-					() -> draft.visibility.belowCameraRangeBlocks,
-					v -> draft.visibility.belowCameraRangeBlocks = v,
-					defaults.visibility.belowCameraRangeBlocks
-				));
-				sink.accept(intOption(
-					"butter.option.above_camera_range",
-					"butter.option.above_camera_range.tooltip",
-					0, 128, "butter.ui.unit.blocks",
-					() -> draft.visibility.aboveCameraRangeBlocks,
-					v -> draft.visibility.aboveCameraRangeBlocks = v,
-					defaults.visibility.aboveCameraRangeBlocks
 				));
 				sink.accept(boolOption(
 					"butter.option.below_feet_cut",
@@ -932,33 +885,11 @@ public class ButterConfigScreen extends Screen {
 					defaults.visibility.shadowPassFaceCulling
 				));
 				sink.accept(boolOption(
-					"butter.option.opening_portal_expansion",
-					"butter.option.opening_portal_expansion.tooltip",
-					() -> draft.visibility.openingPortalExpansion,
-					v -> draft.visibility.openingPortalExpansion = v,
-					defaults.visibility.openingPortalExpansion
-				));
-				sink.accept(boolOption(
-					"butter.option.dynamic_frustum_hysteresis",
-					"butter.option.dynamic_frustum_hysteresis.tooltip",
-					() -> draft.visibility.dynamicFrustumHysteresis,
-					v -> draft.visibility.dynamicFrustumHysteresis = v,
-					defaults.visibility.dynamicFrustumHysteresis
-				));
-				sink.accept(boolOption(
 					"butter.option.fast_frustum_box_test",
 					"butter.option.fast_frustum_box_test.tooltip",
 					() -> draft.visibility.fastFrustumBoxTest,
 					v -> draft.visibility.fastFrustumBoxTest = v,
 					defaults.visibility.fastFrustumBoxTest
-				));
-				sink.accept(doubleOption(
-					"butter.option.hysteresis_sensitivity",
-					"butter.option.hysteresis_sensitivity.tooltip",
-					0.05, 1.00,
-					() -> draft.visibility.hysteresisSensitivity,
-					v -> draft.visibility.hysteresisSensitivity = v,
-					defaults.visibility.hysteresisSensitivity
 				));
 			}
 			case MODPACKS_ENTITIES -> {
@@ -1042,29 +973,6 @@ public class ButterConfigScreen extends Screen {
 					defaults.modpackEntities.blockEntityRenderDistance
 				));
 				sink.accept(boolOption(
-					"butter.option.entity_throttling",
-					"butter.option.entity_throttling.tooltip",
-					() -> draft.modpackEntities.entityTickThrottling,
-					v -> draft.modpackEntities.entityTickThrottling = v,
-					defaults.modpackEntities.entityTickThrottling
-				));
-				sink.accept(intOption(
-					"butter.option.entity_throttle_distance",
-					"butter.option.entity_throttle_distance.tooltip",
-					12, 128, "butter.ui.unit.blocks",
-					() -> draft.modpackEntities.entityThrottleDistance,
-					v -> draft.modpackEntities.entityThrottleDistance = v,
-					defaults.modpackEntities.entityThrottleDistance
-				));
-				sink.accept(intOption(
-					"butter.option.entity_throttle_interval",
-					"butter.option.entity_throttle_interval.tooltip",
-					2, 8, "butter.ui.unit.frames",
-					() -> draft.modpackEntities.entityThrottleInterval,
-					v -> draft.modpackEntities.entityThrottleInterval = v,
-					defaults.modpackEntities.entityThrottleInterval
-				));
-				sink.accept(boolOption(
 					"butter.option.scale_entity_render_distance",
 					"butter.option.scale_entity_render_distance.tooltip",
 					() -> draft.modpackEntities.scaleEntityDistanceWithRenderDistance,
@@ -1145,13 +1053,6 @@ public class ButterConfigScreen extends Screen {
 					() -> draft.pacing.targetFrameTimeMs,
 					v -> draft.pacing.targetFrameTimeMs = v,
 					defaults.pacing.targetFrameTimeMs
-				));
-				sink.accept(boolOption(
-					"butter.option.smooth_spikes",
-					"butter.option.smooth_spikes.tooltip",
-					() -> draft.pacing.smoothFrametimeSpikes,
-					v -> draft.pacing.smoothFrametimeSpikes = v,
-					defaults.pacing.smoothFrametimeSpikes
 				));
 				sink.accept(boolOption(
 					"butter.option.defer_particles",
@@ -1395,29 +1296,6 @@ public class ButterConfigScreen extends Screen {
 				));
 			}
 			case QUALITY -> {
-				sink.accept(boolOption(
-					"butter.option.smart_texture_animation_culling",
-					"butter.option.smart_texture_animation_culling.tooltip",
-					() -> draft.quality.smartTextureAnimationCulling,
-					v -> draft.quality.smartTextureAnimationCulling = v,
-					defaults.quality.smartTextureAnimationCulling
-				));
-				sink.accept(intOption(
-					"butter.option.animated_texture_distance",
-					"butter.option.animated_texture_distance.tooltip",
-					8, 128, "butter.ui.unit.blocks",
-					() -> draft.quality.animatedTextureDistance,
-					v -> draft.quality.animatedTextureDistance = v,
-					defaults.quality.animatedTextureDistance
-				));
-				sink.accept(intOption(
-					"butter.option.offscreen_animation_divisor",
-					"butter.option.offscreen_animation_divisor.tooltip",
-					0, 16, "butter.ui.unit.ticks",
-					() -> draft.quality.offscreenAnimationDivisor,
-					v -> draft.quality.offscreenAnimationDivisor = v,
-					defaults.quality.offscreenAnimationDivisor
-				));
 				sink.accept(doubleOption(
 					"butter.option.terrain_fog_multiplier",
 					"butter.option.terrain_fog_multiplier.tooltip",
@@ -1547,14 +1425,6 @@ public class ButterConfigScreen extends Screen {
 					() -> draft.learning.learningRate,
 					v -> draft.learning.learningRate = v,
 					defaults.learning.learningRate
-				));
-				sink.accept(intOption(
-					"butter.option.adaptation_window",
-					"butter.option.adaptation_window.tooltip",
-					3, 60, "butter.ui.unit.seconds",
-					() -> draft.learning.adaptationWindowSeconds,
-					v -> draft.learning.adaptationWindowSeconds = v,
-					defaults.learning.adaptationWindowSeconds
 				));
 				sink.accept(boolOption(
 					"butter.option.persist_weights",
@@ -2915,13 +2785,10 @@ public class ButterConfigScreen extends Screen {
 			Component label = Component.translatable("butter.pipeline.diag.label", fmt);
 			graphics.text(font, label, x + 9, y + 9, dark ? 0xFF77FF99 : 0xFF16783C, textShadow());
 
-			long visDenom = snap.visibilityCacheHits() + snap.sectionsVisited();
-			int visHitPct = visDenom > 0L ? (int) Math.round((snap.visibilityCacheHits() * 100.0) / visDenom) : 0;
 			Component summary = Component.translatable(
 				"butter.pipeline.diag.summary",
 				Long.toString(snap.sectionsRenderedByButter()),
 				Long.toString(snap.multiDrawBatches()),
-				Integer.toString(visHitPct),
 				Integer.toString(snap.arenaActiveSegments()),
 				Long.toString(snap.arenaReusedAllocations()),
 				Long.toString(snap.fallbacksTriggered())
@@ -2979,9 +2846,8 @@ public class ButterConfigScreen extends Screen {
 					Long.toString(snap.culledBlockFaces()),
 					Integer.toString(transSkipPct),
 					Long.toString(snap.culledBlockEntities()),
-					Long.toString(snap.throttledEntities()),
+					Long.toString(snap.culledDistantEntities()),
 					Long.toString(snap.skippedParticleUpdates()),
-					Long.toString(snap.skippedAnimatedSprites()),
 					Long.toString(snap.debouncedSectionRebuilds())
 				);
 			}
